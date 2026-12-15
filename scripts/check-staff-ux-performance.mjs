@@ -154,7 +154,7 @@ assert.match(
 );
 assert.match(
   app,
-  /スタッフとして登録済みのメール[\s\S]*管理者アカウントには確認コードは届きません[\s\S]*adminLoginUrl&&<>[\s\S]*href=\{adminLoginUrl\}[\s\S]*管理者はAdmin画面からGoogleでログイン[\s\S]*placeholder="スタッフのメールアドレス"/u,
+  /スタッフとして登録済みのメール[\s\S]*管理者アカウントには確認コードは届きません[\s\S]*adminLoginUrl&&<>[\s\S]*href=\{adminLoginUrl\}[\s\S]*管理画面を開く（Googleでログイン）[\s\S]*placeholder="スタッフのメールアドレス"/u,
   "The Staff login screen must distinguish staff email codes from the staging Admin Google login route.",
 );
 assert.match(

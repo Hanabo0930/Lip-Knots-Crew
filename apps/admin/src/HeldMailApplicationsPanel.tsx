@@ -1,8 +1,9 @@
+import {userMessage} from "../../user-message";
 import {useEffect,useRef,useState} from "react";
 import {heldOwner,heldList,heldDetail,heldRequest,heldReviewResult,heldCancelResult,loadHeldAttempt,reserveHeldAttempt,cancelHeldAttempt,clearHeldAttempt,
   type HeldItem,type HeldDetail,type HeldReviewRequest,type HeldAttempt,type HeldResult} from "./held-mail-review";
 export type HeldMailApi={list:(cursor?:string)=>Promise<unknown>;read:(receiptKey:string)=>Promise<unknown>;review:(input:HeldReviewRequest)=>Promise<unknown>;cancel:(input:HeldReviewRequest)=>Promise<unknown>};
-const errorMessage=(error:unknown)=>error instanceof Error?error.message:"確認できませんでした。もう一度お試しください。";
+const errorMessage=(error:unknown)=>userMessage(error,"確認できませんでした。もう一度お試しください。");
 export default function HeldMailApplicationsPanel({companyId,uid,api,demo=false,onClose}:{companyId:string;uid:string;api:HeldMailApi;demo?:boolean;onClose:()=>void}){
   const owner=heldOwner(companyId,uid),ownerRef=useRef(owner);ownerRef.current=owner;
   const apiRef=useRef(api);apiRef.current=api;

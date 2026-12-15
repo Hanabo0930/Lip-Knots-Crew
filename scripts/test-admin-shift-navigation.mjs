@@ -13,7 +13,7 @@ try{
   const page=await browser.newPage({viewport:{width,height:900},serviceWorkers:"block"});const errors=[];
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*",r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
-  await page.goto(base);await page.getByText("LIVE DEMO v5.6",{exact:true}).waitFor();
+  await page.goto(base);await page.getByText("練習用の見本",{exact:true}).waitFor();
   const nav=page.getByRole("navigation",{name:"管理業務"});
   await nav.getByRole("button",{name:"案件",exact:true}).click();
   await page.getByRole("heading",{name:"案件一覧",exact:true,level:2}).waitFor();
@@ -26,7 +26,7 @@ try{
   await panel.getByRole("region",{name:"シフト表の読取結果"}).waitFor();
   assert.equal(await page.evaluate(()=>document.activeElement?.id),"shift-import");
   assert.ok(await panel.innerText().then(t=>t.includes("サンプル店舗")));
-  await nav.getByRole("button",{name:"通知・運用",exact:true}).click();
+  await nav.getByRole("button",{name:"設定",exact:true}).click();
   await page.getByRole("button",{name:"シフト表の読み取り結果を見る",exact:true}).click();
   assert.equal(await nav.getByRole("button",{name:"案件",exact:true}).getAttribute("aria-pressed"),"true");
   await panel.waitFor();assert.equal(await panel.locator('input[type="month"]').inputValue(),"2099-10");

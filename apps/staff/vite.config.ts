@@ -12,6 +12,12 @@ export default defineConfig({
           // circular ESM chunks and crash the app before React mounts.
           groups: [
             {
+              // 管理画面と同じく、更新の少ない共通部品を別ファイルにして再利用する。
+              name: "react-vendor",
+              test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+              priority: 8,
+            },
+            {
               name: "firebase-firestore",
               test: /node_modules[\\/]@firebase[\\/]firestore[\\/]/,
               priority: 6,

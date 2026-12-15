@@ -1,3 +1,4 @@
+import {userMessage} from "../../user-message";
 import {useEffect,useRef,useState} from "react";
 
 type Job={revision?:number;menuConditions?:string[];id:string;workDate:string;dateKey:string;clientName:string;makerName:string;menuName:string;
@@ -55,7 +56,7 @@ export default function MailApplicationsPanel({load,onApply,onViewShift,onClose,
       setPage(next);
       heading.current?.focus();
       setStatus("ready");
-    }catch(failure){if(mounted.current&&ticket===version.current){setError(failure instanceof Error?failure.message:"一覧を取得できませんでした。");setStatus("error");}}
+    }catch(failure){if(mounted.current&&ticket===version.current){setError(userMessage(failure,"一覧を取得できませんでした。"));setStatus("error");}}
     finally{if(ticket===version.current)loading.current=false;}
   }
   useEffect(()=>{

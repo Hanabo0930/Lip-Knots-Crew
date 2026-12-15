@@ -54,7 +54,7 @@ const checks = [
     ok:
       source.includes("pendingResubmissions") &&
       source.includes("actionableSheetIssues") &&
-      source.includes("dashboard.finance.bookedInvoice"),
+      source.includes("monthly.finance.bookedInvoice") && source.includes("dashboard?.finance.bookedInvoice"),
   },
   {
     label: "each auth change invalidates the previous startup run",

@@ -14,6 +14,23 @@ export type SheetWriteIssue = {
  job:null|{workDate:string;storeName:string;assignedStaffName:string;clientName:string;makerName?:string;menuName?:string;entryTime?:string;workTime?:string};
 };
 type Props={sheetIssues:SheetWriteIssue[];issuesBusy:boolean;operationKeys:string[];loadSheetIssues:()=>Promise<void>;retrySheetIssue:(issue:SheetWriteIssue)=>Promise<void>;acknowledgeSheetIssue:(issue:SheetWriteIssue)=>Promise<void>;selectMonthlyTransfer:(issue:SheetWriteIssue,manualConfirmation?:ManualSourceTransferConfirmation)=>Promise<void>;manualNextCursor?:string|null;loadMoreManualIssues?:()=>Promise<void>;manualNameUp?:ManualNameUpPorts};
+// 応募から月別転記の選択待ちに進んだ案件だけ、取引先への案内文を表示する。
+export function nameUpDraft(issue:SheetWriteIssue){
+ const job=issue.job;
+ if(!job||issue.operation!=="case_list.assign"||issue.status!=="blocked"||
+    issue.errorType!=="owner_transfer_required"||!issue.manualTransferPending||!issue.canSelectMonthlyTransfer||
+    issue.sourceCancellation||issue.writeVerificationRequired||!/^([a-f0-9]{64})$/.test(issue.manualTransferReviewKey??""))return null;
+ const fields=[job.clientName,job.workDate,job.storeName,job.assignedStaffName];
+ if(!fields.every(x=>typeof x==="string"&&x.trim()&&x.length<=120&&!/[\r\n\t<>]/.test(x)))return null;
+ const [client,date,store,staff]=fields.map(x=>x.trim());
+ if(issue.desiredUpdates?.staffName!==staff||/^(?:未定|未手配|確認中|募集中|担当未定|未確定)$/.test(staff))return null;
+ return {
+   client,
+   subject:date+" "+store+" ご担当スタッフのご案内",
+   body:["ご担当者様","","いつもお世話になっております。","下記の勤務を担当するスタッフをご案内いたします。","",
+     "勤務日　"+date,"店舗　"+store,"担当者　"+staff,"","どうぞよろしくお願いいたします。"].join("\n"),
+ };
+}
 function recordedTime(value?:string|null){
  const date=value?new Date(value):null;
  return date&&Number.isFinite(date.valueOf())?date.toLocaleString("ja-JP",{timeZone:"Asia/Tokyo",hour12:false})+"（日本時間）":"日時の記録なし";
@@ -24,6 +41,7 @@ export default function AdminSheetIssuePanel({sheetIssues,issuesBusy,operationKe
  <div className="issue-list">{sheetIssues.map(issue=>{
   const reviewed=issue.status==="acknowledged",busy=issuesBusy||operationKeys.includes("issue:"+issue.id);
   const manualSource=issue.operation==="case_list.manual",caseList=issue.operation==="case_list.assign"||manualSource;
+  const draft=busy?null:nameUpDraft(issue);
   const sourceCancellation=issue.sourceCancellation===true;
   const externalSelectionRequired=caseList&&issue.errorType==="external_transfer_selection_required";
   const externalSelected=caseList&&issue.errorType==="external_transfer_selected";
@@ -32,8 +50,16 @@ export default function AdminSheetIssuePanel({sheetIssues,issuesBusy,operationKe
   return <article key={issue.id} className={"sheet-review-card "+(issue.errorType==="conflict"?"conflict-issue":"")+(manualSource?" manual-source-transfer-card":"")}>
    <div className="sheet-review-summary">
     <strong>{issue.job?issue.job.workDate+" "+issue.job.storeName+" "+issue.job.assignedStaffName:"案件 "+issue.jobId}</strong>
-    <p className="sheet-review-state">{externalSelectionRequired?"保護受付の確認待ち":reconciliationHeld?(externalSelected?"外部反映の照合は保留中":"保存結果の照合は保留中"):externalSelected?"ネームアップ・月別反映の確認待ち":issue.manualTransferPending?"新規手配・ネームアップ後の移行選択待ち":reviewed?"確認メモあり・反映未確認":"反映結果の確認が必要"}</p>
-    <p>{issue.errorMessage||"依頼の状態とシフト表を確認してください。"}</p>
+    <p className="sheet-review-state">{externalSelectionRequired?"保護受付の確認待ち":reconciliationHeld?(externalSelected?"外部反映の照合は保留中":"保存結果の照合は保留中"):externalSelected?"ネームアップ・月別反映の確認待ち":issue.manualTransferPending?"取引先への連絡後に、月別転記を選んでください":reviewed?"確認メモあり・反映未確認":"反映結果の確認が必要"}</p>
+    <p>{issue.errorMessage&&/[ぁ-んァ-ヶ一-龯]/.test(issue.errorMessage)&&!/(?:INTERNAL|Error|https?:|firebase|transportation|token)/i.test(issue.errorMessage)?issue.errorMessage:"依頼の状態とシフト表を確認してください。"}</p>
+    {draft&&<section className="name-up-draft" aria-label="ネームアップの下書き">
+      <h3>取引先へのご案内（下書き）</h3>
+      <p>送信先の候補　{draft.client}</p>
+      <p>件名　{draft.subject}</p>
+      <pre>{draft.body}</pre>
+      <p>ここでは送信も転記も行いません。シフト表と照らし合わせ、宛先・担当者名・送信履歴をご確認ください。取引先に連絡した後に月別シフト表への転記を選びます。</p>
+    </section>}
+    {!busy&&!draft&&!manualSource&&issue.manualTransferPending&&issue.canSelectMonthlyTransfer&&<p>担当者名や案件の情報を照合できないため、下書きを表示していません。案件リストを確認してください。</p>}
     {externalSelectionRequired&&<p className="sheet-review-help">担当・日程の受付は保存されていますが、転記前の照合は未完了です。同じ依頼番号のまま保留しています。保存結果の再照合だけで確定には進みません。</p>}
     {!externalSelectionRequired&&reconciliationHeld&&<p className="sheet-review-help">現在は照合を開始できない状態です。元の依頼と証拠を保持して保留しています。</p>}
     {!reconciliationHeld&&externalSelected&&<p className="sheet-review-help">同じ案件IDでネームアップと月別反映の保存結果を確認します。再送・再転記は行いません。</p>}

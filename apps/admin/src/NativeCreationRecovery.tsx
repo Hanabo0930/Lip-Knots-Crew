@@ -1,3 +1,4 @@
+import {userMessage} from "../../user-message";
 import { useEffect, useRef, useState } from "react";
 import { auth } from "./firebase";
 import { nativeAttemptEvent, readNativeAttempt, NativeAttempt, NativeOwner } from "./native-creation-retry";
@@ -28,7 +29,7 @@ export default function NativeCreationRecovery() {
     if (!owner) return;
     const update = () => {
       try { setAttempt(readNativeAttempt(window.localStorage, owner)); }
-      catch (error) { setAttempt(null); setMessage(error instanceof Error ? error.message : String(error)); }
+      catch (error) { setAttempt(null); setMessage(userMessage(error)); }
     };
     update(); window.addEventListener("storage", update); window.addEventListener(nativeAttemptEvent, update);
     return () => { window.removeEventListener("storage", update); window.removeEventListener(nativeAttemptEvent, update); };
@@ -42,7 +43,7 @@ export default function NativeCreationRecovery() {
       const result = await submitNativeCreation(undefined, current, cancel, owner);
       if (!result || !current()) return;
       setMessage(result.nativeCreationReceipt.status === "cancelled" ? "未完了の作成依頼を取り消しました。内容を直して作成できます。" : `${result.jobIds!.length}件の作成済み案件を確認しました。「一覧を再読込」で表示を更新してください。`);
-    } catch (error) { if (current()) setMessage(error instanceof Error ? error.message : String(error)); }
+    } catch (error) { if (current()) setMessage(userMessage(error)); }
     finally { if (current()) { running.current = false; setBusy(false); } }
   }
   const visibleAttempt = owner && attempt?.owner.companyId === owner.companyId && attempt.owner.uid === owner.uid ? attempt : null;

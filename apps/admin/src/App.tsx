@@ -1,3 +1,4 @@
+import {userMessage} from "../../user-message";
 import { isRecruitmentMailEntry } from "./recruitment-mail-entry";
 import {ownerNameUpEntry} from "./owner-nameup-channel";
 import {readyManualSourceTransferIssue,validManualSourceTransferConfirmation,type ManualSourceTransferConfirmation} from "./manual-source-transfer";
@@ -40,6 +41,7 @@ function canApplyAuthResult(guard?:AuthRunGuard):boolean {
 }
 
 const loadDemoPreview=()=>import("./demo-preview");
+const WeeklyCollection=lazy(()=>import("./WeeklyCollection").then(module=>({default:module.WeeklyCollection})));
 const AdminShiftImportPreview=lazy(()=>import("./AdminShiftImportPreview"));
 const AdminJobNotification=lazy(()=>import("./AdminJobNotification"));
 const AdminJobPagingControls=lazy(()=>import("./AdminJobPagingControls"));
@@ -83,6 +85,7 @@ export type Job = {
   cancellationSheetWrite?: { sourceAckPending?: boolean };
   region?: string;
   mailIntakeReviewRequired?: boolean;
+  mailTargetHold?: unknown;
   entryTime?: string;
   workTime?: string;
   basePay?: number | null;
@@ -127,8 +130,8 @@ export type Job = {
   cancelled?: boolean;
   preContactLate?: boolean;
   submissionStatus?: {
-    report?: { completed?:boolean; lateFirstSubmission?: boolean; deadlineReviewRequired?: boolean };
-    salesFloor?: { lateFirstSubmission?: boolean };
+    report?: { latestCompletedAt?:{toMillis():number}; completed?:boolean; lateFirstSubmission?: boolean; deadlineReviewRequired?: boolean };
+    salesFloor?: { completed?:boolean; clientSubmitted?:boolean; lipKnotsSubmitted?:boolean; lateFirstSubmission?: boolean };
   };
   sheetRef?: { spreadsheetId?:string; sheetId?:number; currentRow?:number; sheetName?:string };
 };
@@ -873,7 +876,8 @@ function AdminSession({sessionUser,onAuthorizationRejected}:{sessionUser:User|nu
   const [adminSessionReady,setAdminSessionReady]=useState(!firebaseConfigured);
   const [adminAuthorized,setAdminAuthorized]=useState(!firebaseConfigured);
   const [adminShellRetained,setAdminShellRetained]=useState(!firebaseConfigured);
-  const [adminAuthorizationMessage,setAdminAuthorizationMessage]=useState("");
+  const [adminAuthorizationRaw,setAdminAuthorizationMessage]=useState("");
+  const adminAuthorizationMessage=adminAuthorizationRaw?userMessage(adminAuthorizationRaw,"管理者としてログインできません。アカウントを確認してください。"):"";
   const [adminTokenChecking,setAdminTokenChecking]=useState(false);
   const [adminTokenRevision,setAdminTokenRevision]=useState(0);
   const adminAuthEpochRef=useRef(0);
@@ -892,6 +896,12 @@ function AdminSession({sessionUser,onAuthorizationRejected}:{sessionUser:User|nu
   const [visitedViews,setVisitedViews]=useState<string[]>(["overview:home"]);
   function openWorkspace(next:AdminWorkspace,view=workspaceViews[next][0].id){
     if(!workspaceViews[next].some(item=>item.id===view))return;
+    // 応募後に初めて開く場合も、ログイン時点の一覧のままにしない。
+    if(next==="overview"&&view==="issues"&&firebaseConfigured&&user&&auth?.currentUser===user&&
+       adminAuthorized&&adminSessionReady&&adminAuthorizationReadyRef.current&&!adminTokenChecking&&
+       !issuesBusy&&!operationLocksRef.current.size&&!sheetIssues.some(item=>item.operation==="case_list.manual")){
+      void loadSheetIssues();
+    }
     setWorkspaceView(view);
     setVisitedViews(current=>current.includes(viewKey(next,view))?current:[...current,viewKey(next,view)]);
     setVisitedWorkspaces(current=>current.includes(next)?current:[...current,next]);
@@ -1530,7 +1540,7 @@ async function inspectSetup() {
     );
   } catch(error) {
     setSetupWizardResult(null);
-    setMessage(error instanceof Error ? error.message : String(error));
+    setMessage(error instanceof Error?error.message:String(error));
   } finally {
     setSetupBusy(false);
   }
@@ -1549,7 +1559,7 @@ async function saveSetupDraft() {
     await callable({inspectionId:setupWizardResult.inspectionId});
     setMessage("すべてOFFの設定下書きを保存しました。");
   } catch(error) {
-    setMessage(error instanceof Error ? error.message : String(error));
+    setMessage(error instanceof Error?error.message:String(error));
   } finally {
     setSetupBusy(false);
   }
@@ -1600,7 +1610,7 @@ async function previewMonthCreation() {
     setMessage(preview.ready?"新月タブの事前検査に合格しました。":"新月タブの事前検査で要確認があります。");
   } catch(error) {
     setMonthPreview(null);
-    setMessage(error instanceof Error ? error.message : String(error));
+    setMessage(error instanceof Error?error.message:String(error));
   } finally {
     setMonthBusy(false);
   }
@@ -1638,7 +1648,7 @@ async function createMonthSheet() {
     setMessage(`${data.targetMonth ?? monthTarget}タブを安全に作成しました。`);
     await Promise.all([loadMonthHistory(),loadPilotReadiness()]);
   } catch(error) {
-    setMessage(error instanceof Error ? error.message : String(error));
+    setMessage(error instanceof Error?error.message:String(error));
   } finally {
     setMonthBusy(false);
   }
@@ -1653,7 +1663,7 @@ async function loadMonthHistory(guard?:AuthRunGuard) {
     if(!canApplyAuthResult(guard))return;
     setMonthHistory((response.data as {runs?:MonthHistoryRun[]}).runs ?? []);
   } catch(error) {if(guard)throw error;
-    if(canApplyAuthResult(guard))setMessage(error instanceof Error ? error.message : String(error));
+    if(canApplyAuthResult(guard))setMessage(error instanceof Error?error.message:String(error));
   }
 }
 
@@ -1824,7 +1834,7 @@ async function loadPilotReadiness(guard?:AuthRunGuard) {
     if(!canApplyAuthResult(guard))return;
     setPilotReadiness(response.data as PilotReadiness);
   } catch (error) {if(guard)throw error;
-    if(canApplyAuthResult(guard))setMessage(error instanceof Error ? error.message : String(error));
+    if(canApplyAuthResult(guard))setMessage(error instanceof Error?error.message:String(error));
   } finally {
     if(!guard)setPilotBusy(false);
   }
@@ -1864,7 +1874,7 @@ async function previewRowCreation() {
     );
   } catch (error) {
     setPilotPreview(null);
-    setMessage(error instanceof Error ? error.message : String(error));
+    setMessage(error instanceof Error?error.message:String(error));
   } finally {
     setPilotBusy(false);
   }
@@ -2056,7 +2066,7 @@ async function previewRowCreation() {
       setSelectedInviteIds(candidates.map((item) => item.staffId));
       setMessage(`${candidates.length}名を案内対象として抽出しました。`);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(error instanceof Error?error.message:String(error));
     } finally {
       setInviteBusy(false);
     }
@@ -2086,7 +2096,7 @@ async function previewRowCreation() {
         `案内メール送信：成功${data.successStaff ?? 0}名 / 失敗${data.failedStaff ?? 0}名`
       );
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(error instanceof Error?error.message:String(error));
     } finally {
       setInviteBusy(false);
     }
@@ -2109,7 +2119,7 @@ async function previewRowCreation() {
       if(!canApplyAuthResult(guard))return;
       setPilotRolloutStatus((response.data as { rollout?:PilotRolloutStatus|null }).rollout ?? null);
     } catch (error) {if(guard)throw error;
-      if(canApplyAuthResult(guard))setMessage(error instanceof Error ? error.message : String(error));
+      if(canApplyAuthResult(guard))setMessage(error instanceof Error?error.message:String(error));
     }
   }
 
@@ -2121,7 +2131,7 @@ async function previewRowCreation() {
       if(!canApplyAuthResult(guard))return;
       setPilotExpansion(response.data as PilotExpansionData);
     } catch (error) {if(guard)throw error;
-      if(canApplyAuthResult(guard))setMessage(error instanceof Error ? error.message : String(error));
+      if(canApplyAuthResult(guard))setMessage(error instanceof Error?error.message:String(error));
     }
   }
 
@@ -2133,7 +2143,7 @@ async function previewRowCreation() {
       if(!canApplyAuthResult(guard))return;
       setStagedRollout((response.data as {rollout?:StagedRolloutData|null}).rollout ?? null);
     } catch (error) {if(guard)throw error;
-      if(canApplyAuthResult(guard))setMessage(error instanceof Error ? error.message : String(error));
+      if(canApplyAuthResult(guard))setMessage(error instanceof Error?error.message:String(error));
     }
   }
 
@@ -2149,7 +2159,7 @@ async function previewRowCreation() {
       if (data.review?.manual) setProductionManual(data.review.manual);
       if (data.review?.evidenceRefs?.length) setProductionEvidence(data.review.evidenceRefs.join("\n"));
     } catch (error) {
-      if(canApplyAuthResult(guard))setMessage(error instanceof Error ? error.message : String(error));
+      if(canApplyAuthResult(guard))setMessage(error instanceof Error?error.message:String(error));
     }
   }
 
@@ -2354,7 +2364,7 @@ async function previewRowCreation() {
       await loadProductionControlStatus();
       setMessage("本番公開審査を提出しました。社長承認待ちです。");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(error instanceof Error?error.message:String(error));
     } finally {
       setProductionBusy(false);
     }
@@ -2505,7 +2515,7 @@ async function previewRowCreation() {
       await loadPilotRolloutStatus();
       await loadPilotExpansionReview();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(error instanceof Error?error.message:String(error));
     } finally {
       setInviteBusy(false);
     }
@@ -2528,7 +2538,7 @@ async function previewRowCreation() {
       await loadPilotExpansionReview();
       setMessage("パイロットを停止しました。");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(error instanceof Error?error.message:String(error));
     } finally {
       setInviteBusy(false);
     }
@@ -2587,7 +2597,7 @@ async function previewRowCreation() {
       await Promise.all([loadPilotRolloutStatus(),loadPilotExpansionReview(pilotRolloutStatus.rolloutId)]);
       setMessage(result.reviewStatus==="pending_approval"?"結果を保存しました。別の管理者による承認待ちです。":"未達項目があるため移行を停止しました。");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(error instanceof Error?error.message:String(error));
     } finally {
       setPilotExpansionBusy(false);
     }
@@ -2615,7 +2625,7 @@ async function previewRowCreation() {
       await Promise.all([loadPilotRolloutStatus(),loadPilotExpansionReview(pilotRolloutStatus.rolloutId)]);
       setMessage(`移行ゲートを${label}しました。配布はまだ実行されていません。`);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(error instanceof Error?error.message:String(error));
     } finally {
       setPilotExpansionBusy(false);
     }
@@ -2809,7 +2819,7 @@ async function previewRowCreation() {
         ? "スタッフ名簿の読取結果に確認が必要です。 " + warnings.join(" / ")
         : "スタッフ名簿の読取専用プレビューが完了しました。");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(error instanceof Error?error.message:String(error));
     } finally {
       setStaffSyncBusy(false);
     }
@@ -2840,7 +2850,7 @@ async function previewRowCreation() {
       setMessage("スタッフ名簿の同期が完了しました。");
       await loadStaff();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(error instanceof Error?error.message:String(error));
     } finally {
       setStaffSyncBusy(false);
     }
@@ -2902,7 +2912,7 @@ async function previewRowCreation() {
       setShiftPreview(null);
       await loadJobs(current);
     } catch (error) {
-      if(current())setMessage(error instanceof Error ? error.message : String(error));
+      if(current())setMessage(error instanceof Error?error.message:String(error));
     } finally {
       if(current())setSyncBusy(false);
     }
@@ -2937,11 +2947,19 @@ async function previewRowCreation() {
     return true;
   }
 
-  function openReportReview(job:Job){
-    if(job.id===selectedAdminJobId){if(!changeReviewType("report"))return;}
-    else{if(!selectAdminJob(job.id))return;setResubmitType("report");}
+  function openReportReview(job:Job,type:"report"|"sales_floor"="report"){
+    if(job.id===selectedAdminJobId){if(!changeReviewType(type))return;}
+    else{if(!selectAdminJob(job.id))return;setResubmitType(type);}
+    setReviewSearch("");
     openWorkspace("submissions");
     setReviewFocusRequest(value=>value+1);
+  }
+  function openWeeklyReview(job:Job,type:"report"|"sales_floor"){
+    const same=job.id===selectedAdminJobId&&type===resubmitType;
+    if(same&&(resubmissionPendingRef.current||timelinePendingRef.current))return;
+    if(same&&selectedSourceFile&&!window.confirm("最新の履歴を読み込むと、再提出をお願いするファイルの選択が外れます。読み込みますか？"))return;
+    openReportReview(job,type);
+    if(same){closeComparison();void loadSubmissionTimeline();}
   }
   async function saveNetPrint() {
     if(!selectedAdminJobId)return;
@@ -3088,7 +3106,7 @@ async function previewRowCreation() {
     } catch (error) {
       if(!isCurrent())return;
       if(propagateError)throw error;
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(error instanceof Error?error.message:String(error));
     } finally {
       if(isCurrent())setIssuesBusy(false);
     }
@@ -3397,7 +3415,7 @@ async function previewRowCreation() {
       if(data.performance.from!==range.from||data.performance.through!==range.through)throw Error("実績の集計期間を確認できません。期間を確認し、もう一度実績を開いてください。");
       setPerformance(data);
     } catch (error) {
-      if(isCurrent())setMessage(error instanceof Error ? error.message : String(error));
+      if(isCurrent())setMessage(error instanceof Error?error.message:String(error));
     } finally {
       if(isCurrent())setPerformanceBusy(false);
     }
@@ -3835,7 +3853,45 @@ function downloadCsv(filename:string,content:string) {
 }
 
 
+  const [reviewSearch,setReviewSearch]=useState("");
+  const [directoryState,setDirectoryState]=useState<"loading"|"ready"|"error">("loading");
+  const [directoryRetry,setDirectoryRetry]=useState(0);
+  const directoryVisible=workspace==="submissions"||(workspace==="jobs"&&workspaceView==="list");
+  useEffect(()=>{setReviewSearch("");},[user]);
+  useEffect(()=>{
+    if(!firebaseConfigured||!user||!adminSessionReady||!adminAuthorized||adminTokenChecking||!directoryVisible||jobDirectoryBusy)return;
+    const version=jobDirectoryVersionRef.current;
+    let cancelled=false,stop:(()=>void)|undefined;
+    const current=()=>!cancelled&&auth?.currentUser===user&&adminAuthorizationReadyRef.current&&version===jobDirectoryVersionRef.current;
+    const failed=()=>{if(current())setDirectoryState("error");};
+    setDirectoryState("loading");
+    void (async()=>{
+      const token=await user.getIdTokenResult();
+      if(!current())return;
+      const companyId=token.claims.companyId;
+      if(token.claims.role!=="admin"||typeof companyId!=="string"||!companyId)return failed();
+      const {watchDirectory}=await import("./job-directory-page");
+      if(!current())return;
+      stop=watchDirectory(companyId,rows=>{
+        if(!current()||jobDirectoryPendingRef.current)return;
+        setJobs(rows as Job[]);
+        setHasMoreJobs(false);
+        setJobDirectoryMessage("");
+        setDirectoryState("ready");
+      },failed);
+    })().catch(failed);
+    return ()=>{cancelled=true;stop?.();};
+  },[user,adminSessionReady,adminAuthorized,adminTokenChecking,adminTokenRevision,directoryVisible,jobDirectoryBusy,directoryRetry]);
+  const directoryNotice=firebaseConfigured&&directoryState!=="ready"&&(
+    <div className="directory-notice" role="status">{directoryState==="error"
+      ? <>案件の自動更新が止まりました。一覧にない案件や変更があるかもしれません。<button type="button" onClick={()=>setDirectoryRetry(n=>n+1)}>もう一度読み込む</button></>
+      : "案件を読み込んでいます。すべて表示されるまでお待ちください。"}</div>);
   const jobSearchIndex=useMemo(()=>buildJobSearchIndex(jobs),[jobs]);
+  const reviewMatches=useMemo(()=>{
+    const words=reviewSearch.normalize("NFKC").toLocaleLowerCase("ja-JP").trim().split(/\s+/u);
+    return jobSearchIndex.filter(({text})=>words.every(word=>text.includes(word))).map(({job})=>job);
+  },[jobSearchIndex,reviewSearch]);
+  const visibleReviewJob=reviewMatches.find(job=>job.id===selectedAdminJobId);
   const filtered=useMemo(()=>filterJobSearchIndex(jobSearchIndex,queryText,jobListFilter),[jobSearchIndex,queryText,jobListFilter]);
   const jobPageView=jobListPage(filtered,jobPage);
   const staffSearchIndex=useMemo(()=>buildStaffSearchIndex(staff),[staff]);
@@ -3881,7 +3937,7 @@ function downloadCsv(filename:string,content:string) {
       <header>
         <img src="/logo.png" alt="Lip Knots" />
         <div><strong>Lip Knots Crew 管理画面</strong><small>{user?.email ?? "デモ管理者"}</small></div>
-        <button className="ghost motion-toggle" onClick={toggleMotion} aria-pressed={motionPaused} aria-label={motionPaused?"背景の動きを再開":"背景の動きを止める"}><span aria-hidden="true">{motionPaused?"▷":"Ⅱ"}</span><span>{motionPaused?"背景を動かす":"動きを止める"}</span></button>
+        <button className="ghost motion-toggle" onClick={toggleMotion} aria-pressed={motionPaused} aria-label={motionPaused?"背景の動きを再開":"背景の動きを止める"}><span aria-hidden="true">{motionPaused?"▷":"Ⅱ"}</span><span>{motionPaused?"背景を動かす":"背景を止める"}</span></button>
         {user && (
           <div className="header-actions">
             <button className="ghost" onClick={enablePush} disabled={pushBusy || pushEnabled}>{pushEnabled?"通知を受信中":pushBusy?"設定中…":"通知を受け取る"}</button>
@@ -3891,15 +3947,15 @@ function downloadCsv(filename:string,content:string) {
       </header>
       <AdminNavigation workspace={workspace} view={workspaceView} onSelect={openWorkspace}/>
       <div className="workspace-content">
-      {!firebaseConfigured&&<div className="demo-mode-banner"><strong>LIVE DEMO v5.6</strong><span>実データ送信なし。案件・報告書・スタッフの業務画面を確認できます。</span></div>}
-      {message && <div className="message">{message}{shiftPreview&&(workspace!=="jobs"||workspaceView!=="import")&&<button className="ghost" onClick={()=>{openWorkspace("jobs","import");requestAnimationFrame(()=>{const panel=document.getElementById("shift-import");panel?.focus({preventScroll:true});panel?.scrollIntoView({block:"start"});});}}>シフト表の読み取り結果を見る</button>}</div>}
+      {!firebaseConfigured&&<div className="demo-mode-banner"><strong>練習用の見本</strong><small lang="en">LIVE DEMO v5.6</small><span>ここでの操作は送信されません。</span></div>}
+      {message && <div className="message">{userMessage(message)}{shiftPreview&&(workspace!=="jobs"||workspaceView!=="import")&&<button className="ghost" onClick={()=>{openWorkspace("jobs","import");requestAnimationFrame(()=>{const panel=document.getElementById("shift-import");panel?.focus({preventScroll:true});panel?.scrollIntoView({block:"start"});});}}>シフト表の読み取り結果を見る</button>}</div>}
       {productionBlocked && (
         <div className={`production-stop-banner ${productionControl?.control.emergencyLock ? "locked" : "waiting"}`}>
           <strong>{productionControl?.control.emergencyLock ? "全体停止ロック作動中" : "本番公開ロック中"}</strong>
           <span>{productionControl?.control.emergencyLock ? "アプリから解除できません。復旧リリースが必要です。" : "社長承認と別管理者による有効化が完了するまで業務処理は停止します。"}</span>
         </div>
       )}
-      <div className="workspace-heading" data-workspace={workspace}>
+      <div className="workspace-heading" data-workspace={workspace} data-section={workspaceView}>
         <div><div className="workspace-breadcrumb">管理画面 <span>/</span> {adminWorkspaces.find(item=>item.id===workspace)?.label}</div>
         <h1 id="workspace-heading" tabIndex={-1}>{workspaceViews[workspace].find(item=>item.id===workspaceView)?.label}</h1>
         <p className="workspace-description">{workspaceViews[workspace].find(item=>item.id===workspaceView)?.description}</p></div>
@@ -3929,21 +3985,39 @@ function downloadCsv(filename:string,content:string) {
         {shiftPreview&&<Suspense fallback={<p role="status">読取結果を表示中…</p>}><AdminShiftImportPreview preview={shiftPreview} demo={!firebaseConfigured}/></Suspense>}
         <Suspense fallback={<p role="status">案件リストの連携を表示中…</p>}><CaseListImportPanel functions={functions} demo={!firebaseConfigured} onRefresh={isCurrent=>refreshJobsAfterAction("案件リストを取り込みました。",isCurrent)}/></Suspense>
       </section></WorkspacePanel>
-<WorkspacePanel view="home" activeView={workspaceView} visitedViews={visitedViews} group="overview" active={workspace} visited={visitedWorkspaces} ready={true}><section className="two">
-        <article className="panel">
-          <h2>今すぐ確認</h2>
-          <p>事前連絡 未確認 <strong>{unresolved}件</strong></p>
-          <p>再提出 確認待ち <strong>{pendingResubmissions}件</strong></p>
-          <p>シフト表への反映 要確認 <strong>{actionableSheetIssues}件</strong></p>
-          <div className="workspace-shortcuts"><button onClick={()=>openWorkspace("jobs")}>案件を確認</button><button onClick={()=>openWorkspace("submissions")}>報告書・再提出を確認</button></div>
-        </article>
-        <article className="panel">
-          <h2>{dashboardMonth}の概算</h2>
-          <p>請求予定 <strong>{dashboardBusy?"集計中…":dashboard?yen(dashboard.finance.bookedInvoice):"集計待ち"}</strong></p>
-          <p>支払予定 <strong>{dashboardBusy?"集計中…":dashboard?yen(dashboard.finance.bookedPayment):"集計待ち"}</strong></p>
-          <p>粗利予定 <strong>{dashboardBusy?"集計中…":dashboard?yen(dashboard.finance.bookedGrossProfit):"集計待ち"}</strong></p>
-        </article>
-      </section></WorkspacePanel>
+<WorkspacePanel view="home" activeView={workspaceView} visitedViews={visitedViews} group="overview" active={workspace} visited={visitedWorkspaces} ready={true}>
+        <div className="crew-desk">
+          <nav className="daily-paths" aria-label="よく使う作業">
+            <button type="button" onClick={()=>{setQueryText("");setJobListFilter("all");setJobPage(0);openWorkspace("jobs","list")}}><span>シフト管理</span><strong>案件と担当を見る</strong><small>店舗・スタッフ名で探す</small></button>
+            <button type="button" onClick={()=>openWorkspace("overview","issues")}><span>応募のあと</span><strong>名前と案内文を確認</strong><small>案件リストへの記入と文面の下書き</small></button>
+            <button type="button" onClick={()=>openWorkspace("submissions","weekly")}><span>週明けの回収</span><strong>報告書と売場写真を見る</strong><small>週ごとに提出状況を確認</small></button>
+          </nav>
+          <div className="desk-columns">
+            <section className="desk-card">
+              <h2>確認が必要なこと</h2>
+              <p role="status">{jobDirectoryBusy?"案件を読み込んでいます…":hasMoreJobs?"件数は読み込んだ分です。続きは案件一覧で確認できます。":"読み込んだ案件をもとに表示しています。"}</p>
+              <button type="button" onClick={()=>{setQueryText("");setJobListFilter("precontact");setJobPage(0);openWorkspace("jobs","list")}}>
+                <span>事前連絡が未確認の案件</span><strong>{jobDirectoryBusy?"確認中":unresolved+"件"}</strong></button>
+              <button type="button" onClick={()=>openWorkspace("submissions","review")}>
+                <span>再提出の確認待ち</span><strong>{pendingResubmissions>0?pendingResubmissions+"件":"一覧へ"}</strong></button>
+              <button type="button" onClick={()=>openWorkspace("overview","issues")}>
+                <span>シフト表への反映を確認</span><strong>{issuesBusy?"確認中":actionableSheetIssues>0?actionableSheetIssues+"件":"一覧へ"}</strong></button>
+            </section>
+            <section className="desk-card desk-tools">
+              <h2>そのほかの作業</h2>
+              <button type="button" onClick={()=>openWorkspace("jobs","import")}>シフト表から取り込む</button>
+              <button type="button" onClick={()=>openWorkspace("jobs","create")}>案件を追加する</button>
+              <button type="button" onClick={()=>openWorkspace("submissions","review")}>提出物の確認・再提出の依頼</button>
+              <button type="button" onClick={()=>openWorkspace("staff","directory")}>スタッフを探す</button>
+            </section>
+          </div>
+          <details className="desk-card desk-month">
+            <summary>{dashboardMonth.replace("-","年")}月の金額を見る（概算）</summary>
+            <div>{([["請求予定",dashboard?.finance.bookedInvoice],["支払予定",dashboard?.finance.bookedPayment],["粗利予定",dashboard?.finance.bookedGrossProfit]] as const).map(([label,amount])=>
+              <p key={label}>{label} <strong>{dashboardBusy?"集計中…":amount==null?"集計待ち":yen(amount)}</strong></p>)}</div>
+            <button type="button" onClick={()=>openWorkspace("overview","analytics")}>月を選んで詳しく見る</button>
+          </details>
+        </div></WorkspacePanel>
       <WorkspacePanel view="release" activeView={workspaceView} visitedViews={visitedViews} group="operations" active={workspace} visited={visitedWorkspaces} ready={operationsPanelReady("release")}><section className="panel production-control-panel">
         <div className="production-control-head">
           <div>
@@ -4122,7 +4196,7 @@ function downloadCsv(filename:string,content:string) {
             <div className="telemetry-panel">
               <div className="telemetry-head"><div><strong>Cloud Monitoring 実測生成・自動取込</strong><small>認証・Functions・スプシ・通知・queueから13指標を生成し、SLO・エラーバジェット・インシデントへ直結します。</small></div><span className={`telemetry-state ${telemetryStatus?.lastExportError||telemetryStatus?.lastError?"collection_error":telemetryStatus?.exporterStatus==="publishing"&&telemetryStatus?.status==="collecting"?"collecting":telemetryStatus?.status??"unconfigured"}`}>{telemetryStatus?.exporterStatus==="publishing"&&telemetryStatus?.status==="collecting"?"GENERATE → SLO":telemetryStatus?.lastExportError||telemetryStatus?.lastError?"ERROR":telemetryStatus?.status==="verified"?"VERIFIED":"未設定"}</span></div>
               <div className="telemetry-summary"><span><strong>{telemetryStatus?.projectId||"—"}</strong>Project</span><span><strong>{telemetryStatus?.enabled?"ON":"OFF"}</strong>自動生成</span><span><strong>{telemetryStatus?.lastExportedAt?new Date(telemetryStatus.lastExportedAt).toLocaleString("ja-JP"):"—"}</strong>最終生成</span><span><strong>{telemetryStatus?.lastCollectedAt?new Date(telemetryStatus.lastCollectedAt).toLocaleString("ja-JP"):"—"}</strong>最終取込</span><span><strong>{telemetryStatus?.lastObservationId?"13/13":"0/13"}</strong>企業分離指標</span></div>
-              {(telemetryStatus?.lastExportError||telemetryStatus?.lastError)&&<p className="telemetry-error">{telemetryStatus.lastExportError||telemetryStatus.lastError}</p>}
+              {(telemetryStatus?.lastExportError||telemetryStatus?.lastError)&&<p className="telemetry-error">{userMessage(telemetryStatus.lastExportError||telemetryStatus.lastError,"集計結果を更新できませんでした。")}</p>}
               <details className="telemetry-config">
                 <summary>監視接続設定</summary>
                 <div className="telemetry-project"><label>Cloud Project ID<input value={telemetryProjectId} disabled={!firebaseConfigured||telemetryBusy} onChange={event=>setTelemetryProjectId(event.target.value)}/></label><label className="telemetry-toggle"><input type="checkbox" checked={telemetryEnabled} disabled={!firebaseConfigured||telemetryBusy} onChange={event=>setTelemetryEnabled(event.target.checked)}/><span>5分ごとの自動取込</span></label></div>
@@ -4279,7 +4353,7 @@ function downloadCsv(filename:string,content:string) {
             <button className="ghost" onClick={()=>loadDashboard(dashboardMonth)} disabled={dashboardBusy}>{dashboardBusy?"集計中…":"再集計"}</button>
           </div>
         </div>
-        {dashboardError&&<p role="alert">{dashboardError}</p>}
+        {dashboardError&&<p role="alert">{userMessage(dashboardError,"集計を表示できません。時間をおいて再度お試しください。")}</p>}
         {monthly?<><p className="analytics-note">集計対象：{monthly.month}</p><div className="analytics-counts">
           <article><small>総案件</small><strong>{monthly.counts.totalRequests}件</strong></article>
           <article><small>実施</small><strong>{monthly.counts.implemented}件</strong></article>
@@ -4313,14 +4387,14 @@ function downloadCsv(filename:string,content:string) {
         <p className="analytics-note">概算です。S～Z合計、AK～AN、AW～AYを請求側、ARまたはBBを支払側として集計し、税・源泉等は含みません。</p>
       </section></WorkspacePanel>
 
-      <WorkspacePanel view="home" activeView={workspaceView} visitedViews={visitedViews} group="overview" active={workspace} visited={visitedWorkspaces} ready={true}><section className="kpis">
+      <WorkspacePanel view="home" activeView={workspaceView} visitedViews={visitedViews} group="overview" active={workspace} visited={visitedWorkspaces} ready={true}><details className="desk-card desk-month desk-figures"><summary>案件数・スタッフ数などを見る</summary><section className="kpis">
         <article><small>読込済みの案件</small><strong>{jobs.length}件</strong></article>
-        <article><small>事前連絡 未送信</small><strong>{unresolved}件</strong></article>
+        <article><small>事前連絡 未確認</small><strong>{unresolved}件</strong></article>
         <article><small>{dashboardMonth}売上（概算）</small><strong>{monthly?yen(monthly.finance.bookedInvoice):"集計待ち"}</strong></article>
         <article><small>粗利率（概算）</small><strong>{monthly?percent(monthly.finance.bookedGrossMargin):"集計待ち"}</strong></article>
         <article><small>現役スタッフ</small><strong>{staff.filter((profile) => profile.active !== false).length}名</strong></article>
-        <article><small>シフト表への反映エラー</small><strong>{sheetIssues.length}件</strong></article>
-      </section></WorkspacePanel>
+        <article><small>シフト表への反映の記録</small><strong>{sheetIssues.length}件</strong></article>
+      </section></details></WorkspacePanel>
 
       <WorkspacePanel view="issues" activeView={workspaceView} visitedViews={visitedViews} group="overview" active={workspace} visited={visitedWorkspaces} ready={true}><Suspense fallback={<p role="status">書込エラーを読込中…</p>}><AdminSheetIssuePanel sheetIssues={sheetIssues} issuesBusy={issuesBusy} operationKeys={operationKeys} loadSheetIssues={loadSheetIssues} manualNextCursor={manualIssuesNextCursor} loadMoreManualIssues={()=>loadSheetIssues(undefined,false,manualIssuesNextCursor??undefined)} retrySheetIssue={retrySheetIssue} acknowledgeSheetIssue={acknowledgeSheetIssue} selectMonthlyTransfer={selectMonthlyTransfer}/></Suspense></WorkspacePanel>
 
@@ -4395,7 +4469,7 @@ function downloadCsv(filename:string,content:string) {
 </section></WorkspacePanel>
 
       <WorkspacePanel view="list" activeView={workspaceView} visitedViews={visitedViews} group="jobs" active={workspace} visited={visitedWorkspaces} ready={true}><section className="panel job-directory">
-        <h2>案件一覧</h2>
+        <h2>案件一覧</h2>{directoryNotice}
         <Suspense fallback={<p role="status">募集文の作成を準備中…</p>}><RecruitmentDraftPanel jobs={jobs.filter(job=>!ownerPublicationPending(job))} functions={functions} demo={!firebaseConfigured} entryOpen={recruitmentMailEntry}/></Suspense>
         <Suspense fallback={<p>検索を準備中…</p>}><AdminJobSearchControls queryText={queryText} jobListFilter={jobListFilter} total={jobs.length} count={filtered.length} page={jobPageView.page} onQuery={value=>{setQueryText(value);setJobPage(0);}} onFilter={value=>{setJobListFilter(value);setJobPage(0);}} onClear={()=>{setQueryText("");setJobListFilter("all");setJobPage(0);}}/></Suspense>
         <div className="table-wrap">
@@ -4439,7 +4513,7 @@ function downloadCsv(filename:string,content:string) {
             </tbody>
           </table>
         </div>
-        <Suspense fallback={null}><AdminJobPagingControls hasMoreJobs={hasMoreJobs} jobDirectoryBusy={jobDirectoryBusy} firebaseConfigured={firebaseConfigured} total={jobs.length} jobDirectoryMessage={jobDirectoryMessage} page={jobPageView.page} pageCount={jobPageView.pageCount} onMore={()=>void loadMoreAdminJobs()} onRefresh={()=>void refreshAdminJobs()} onPage={setJobPage}/></Suspense>
+        <Suspense fallback={null}><AdminJobPagingControls hasMoreJobs={hasMoreJobs} jobDirectoryBusy={jobDirectoryBusy} firebaseConfigured={firebaseConfigured} total={jobs.length} jobDirectoryMessage={jobDirectoryMessage?userMessage(jobDirectoryMessage,"続きを読み込めませんでした。もう一度お試しください。"):""} page={jobPageView.page} pageCount={jobPageView.pageCount} onMore={()=>void loadMoreAdminJobs()} onRefresh={()=>void refreshAdminJobs()} onPage={setJobPage}/></Suspense>
       </section></WorkspacePanel>
 
 
@@ -4510,32 +4584,52 @@ function downloadCsv(filename:string,content:string) {
 
       <WorkspacePanel view="expenses" activeView={workspaceView} visitedViews={visitedViews} group="submissions" active={workspace} visited={visitedWorkspaces} ready={true}><Suspense fallback={<p role="status">経費画面を読み込んでいます…</p>}><AdminExpensePanel openReport={id=>{const job=jobs.find(job=>job.id===id);if(job)openReportReview(job);}} focusRequest={expenseFocusRequest} active={workspace==="submissions"&&workspaceView==="expenses"} jobs={jobs} expenseJobId={expenseJobId} expenseValues={expenseValues} expenseNote={expenseNote} expenseStatus={expenseStatus} expenseBusy={expenseBusy} expenseReady={expenseReady} expenseHoldReason={expenseReadyRef.current?.holdReason} expenseCompletionHoldReason={expenseReadyRef.current?.completionHoldReason} loadExpenseReview={loadExpenseReview} lookupExpenseOperation={firebaseConfigured&&adminSessionReady&&adminAuthorized?lookupExpenseOperation:undefined} saveExpenseDraft={saveExpenseDraft} completeExpense={completeExpense} setExpenseValues={setExpenseValues} setExpenseNote={setExpenseNote} openSheet={()=>{const job=jobs.find(item=>item.id===expenseJobId);if(job)void openJobSheet(job);}}/></Suspense></WorkspacePanel>
 
+      <WorkspacePanel view="weekly" activeView={workspaceView} visitedViews={visitedViews} group="submissions" active={workspace} visited={visitedWorkspaces} ready={true}>
+        {directoryNotice}
+        <Suspense fallback={<p role="status">週ごとの提出状況を読み込んでいます…</p>}><WeeklyCollection key={user?.uid} jobs={jobs} ready={!firebaseConfigured||directoryState==="ready"} busy={resubmissionBusy||netPrintBusy||timelineBusy} open={openWeeklyReview}/></Suspense>
+      </WorkspacePanel>
       <WorkspacePanel view="review" activeView={workspaceView} visitedViews={visitedViews} group="submissions" active={workspace} visited={visitedWorkspaces} ready={true}><section className="panel" ref={reviewPanelRef} tabIndex={-1} aria-labelledby="submission-materials-heading">
         <div className="section-heading">
           <div>
-            <h2 id="submission-materials-heading">案件の資料・再提出</h2>
-            <p>ネットプリント最大3件と、報告書・売場画像の再提出依頼を管理します。</p>
+            <h2 id="submission-materials-heading">提出先の案件</h2>
+            <p>案件を選び、下の「報告書」か「売場写真」を押してください。</p>
           </div>
-          <select aria-label="資料・再提出の対象案件" disabled={resubmissionBusy} value={selectedAdminJobId} onChange={(event) => selectAdminJob(event.target.value)}>
-            {selectedAdminJobId&&!jobs.some(job=>job.id===selectedAdminJobId)&&<option value={selectedAdminJobId}>確認中の案件（一覧の読込範囲外）</option>}
-            {jobs.map((job) => <option value={job.id} key={job.id}>{job.workDate} {job.storeName} {job.assignedStaffName ?? "募集中"}</option>)}
-          </select>
+          <div className="review-picker">
+            {directoryNotice}
+            <label>① 日付・店舗・スタッフ名で探す
+              <input type="search" value={reviewSearch} onChange={event=>setReviewSearch(event.target.value)} placeholder="例　12/15 花野" />
+            </label>
+            <label>② 案件を選ぶ（{reviewMatches.length}件）
+              <select aria-label="資料・再提出の対象案件" disabled={resubmissionBusy||netPrintBusy} value={selectedAdminJobId} onChange={event=>{if(selectAdminJob(event.target.value))setReviewSearch("");}}>
+                {!selectedAdminJobId&&<option value="" disabled>案件を選んでください</option>}
+                {selectedAdminJobId&&!reviewMatches.some(job=>job.id===selectedAdminJobId)&&<option value={selectedAdminJobId} disabled>選択中の案件は検索結果にありません</option>}
+                {reviewMatches.map(job=><option key={job.id} value={job.id}>{job.workDate}　{job.storeName}　{job.assignedStaffName||"担当未定"}　{job.makerName}</option>)}
+              </select>
+            </label>
+            {visibleReviewJob&&<div className="review-current" role="status"><strong>選択中</strong>　{visibleReviewJob.workDate}　{visibleReviewJob.storeName}　{visibleReviewJob.assignedStaffName||"担当未定"}　{visibleReviewJob.makerName}</div>}
+            {reviewSearch&&<button type="button" className="ghost" onClick={()=>setReviewSearch("")}>絞り込みを解除</button>}
+            {reviewSearch&&<p role="status">検索だけでは下の内容は変わりません。案件を選ぶと切り替わります。</p>}
+          </div>
         </div>
-        <h3>ネットプリント番号</h3>
+        {selectedAdminJobId&&reviewMatches.some(job=>job.id===selectedAdminJobId)?<>
+        <details className="print-settings"><summary>ネットプリント番号の確認・変更</summary>
         <div className="netprint-inputs">
           {netPrintNumbers.map((value, index) => (
             <input key={index} value={value} disabled={netPrintBusy} onChange={(event) => setNetPrintNumbers((current) => current.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} placeholder={`番号${index + 1}`} />
           ))}
-          <button onClick={saveNetPrint} disabled={netPrintBusy} aria-busy={netPrintBusy}>{netPrintBusy?"保存中…":"保存・通知"}</button>
+          <button onClick={saveNetPrint} disabled={netPrintBusy} aria-busy={netPrintBusy}>{netPrintBusy?"保存中…":"番号を保存してスタッフに知らせる"}</button>
         </div>
-        <hr />
-        <h3>提出ファイルから再送対象を選択</h3>
+        </details>
+        <div className="review-switch" role="group" aria-label="確認する提出物">
+          <button type="button" className="ghost" aria-pressed={resubmitType==="report"} disabled={resubmissionBusy||netPrintBusy} onClick={()=>changeReviewType("report")}>報告書</button>
+          <button type="button" className="ghost" aria-pressed={resubmitType==="sales_floor"} disabled={resubmissionBusy||netPrintBusy} onClick={()=>changeReviewType("sales_floor")}>売場写真</button>
+        </div>
+        <h3>{resubmitType==="report"?"報告書":"売場写真"}の提出履歴</h3>
+        <p>撮り直しをお願いするときは、対象のファイルを選びます。</p>
         <Suspense fallback={<p role="status">提出履歴の表示を準備中…</p>}><AdminSubmissionTimeline resubmitType={resubmitType} timelineReady={timelineReady} timelineBusy={timelineBusy} timelineStatus={timelineStatus} submissionTimeline={submissionTimeline} selectedSourceFile={selectedSourceFile} resubmissionBusy={resubmissionBusy} setSelectedSourceFile={setSelectedSourceFile} loadSubmissionTimeline={loadSubmissionTimeline}/></Suspense>
         <h3>再提出理由</h3>
         <div className="resubmit-options">
-          <select disabled={resubmissionBusy} value={resubmitType} onChange={(event) => changeReviewType(event.target.value as "report" | "sales_floor")}>
-            <option value="report">報告書</option><option value="sales_floor">売場画像</option>
-          </select>
+
           {["手ブレで文字が読めません","画像が暗い・反射しています","一部が切れています","レシート全体が写っていません","金額・日付が確認できません","その他"].map((reason) => (
             <label className="reason-check" key={reason}><input type="checkbox" disabled={resubmissionBusy} checked={resubmitReasons.includes(reason)} onChange={() => toggleReason(reason)} />{reason}</label>
           ))}
@@ -4559,6 +4653,7 @@ function downloadCsv(filename:string,content:string) {
         {comparison && (
           <Suspense fallback={<p role="status">比較画面を読込中…</p>}><AdminComparisonPanel comparison={comparison} closeComparison={closeComparison}/></Suspense>
         )}
+        </>:<p role="status">上の一覧から確認する案件を選んでください。</p>}
       </section></WorkspacePanel>
 
       <WorkspacePanel view="invites" activeView={workspaceView} visitedViews={visitedViews} group="operations" active={workspace} visited={visitedWorkspaces} ready={operationsPanelReady("invites")}><section className="panel">
@@ -4736,7 +4831,7 @@ function downloadCsv(filename:string,content:string) {
       </section></WorkspacePanel>
 
       <WorkspacePanel view="directory" activeView={workspaceView} visitedViews={visitedViews} group="staff" active={workspace} visited={visitedWorkspaces} ready={true}><section className="panel">
-        <Suspense fallback={null}><AdminStaffToolbar hasMore={hasMoreStaff} onMore={loadMoreAdminStaff} query={staffQuery} onQuery={setStaffQuery} total={filteredStaff.length} busy={jobDirectoryBusy} configured={firebaseConfigured} message={staffDirectoryMessage} onReload={refreshAdminStaff} onSearch={()=>setMessage(`${filteredStaff.length}名見つかりました。`)}/></Suspense>
+        <Suspense fallback={null}><AdminStaffToolbar hasMore={hasMoreStaff} onMore={loadMoreAdminStaff} query={staffQuery} onQuery={setStaffQuery} total={filteredStaff.length} busy={jobDirectoryBusy} configured={firebaseConfigured} message={staffDirectoryMessage?userMessage(staffDirectoryMessage,"スタッフの続きを読み込めませんでした。もう一度お試しください。"):""} onReload={refreshAdminStaff} onSearch={()=>setMessage(`${filteredStaff.length}名見つかりました。`)}/></Suspense>
         <Suspense fallback={<p role="status">スタッフ一覧を準備中…</p>}><AdminStaffTable query={staffQuery} profiles={filteredStaff} performanceBusy={performanceBusy} operationKeys={operationKeys} onPerformance={loadStaffPerformance} onDevices={openStaffDevices} onRevoke={revokeStaffDevices}/></Suspense>
       </section></WorkspacePanel>
 

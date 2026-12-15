@@ -46,16 +46,16 @@ export default function SubmissionHistoryFiles({ files, hasMissingFiles = false,
     const name = file.driveName?.trim() || file.originalName?.trim() || "ファイル名を確認できません";
     const completed = file.status === "completed";
     const label = completed ? "Drive保存済み"
-      : file.status === "waiting_upload" ? "アップロード待ち"
-      : file.status === "processing" ? "Drive転送中"
-      : file.status === "paused_global" ? "転送一時停止"
-      : file.status === "error" ? "転送エラー"
+      : file.status === "waiting_upload" ? "スマホからの送信待ち"
+      : file.status === "processing" ? "保存中です（再送は不要です）"
+      : file.status === "paused_global" ? "保存を一時停止しています"
+      : file.status === "error" ? "保存できませんでした"
       : "状態の確認が必要です";
     return <article key={`${file.submissionId}_${file.id}`} aria-label={`提出履歴 ${page*20+index + 1}件目: ${name}`}>
       {completed ? <SubmissionPreviewImage file={file} onRefreshPreview={onRefreshPreview} onDemand/>
         : <div className="history-preview preview-placeholder"><span>{label}</span></div>}
       <strong>{name}</strong>
-      <small>{file.purpose === "replacement" ? "再送・" : ""}{label}</small>
+      <small>{file.purpose === "replacement" ? "差し替え・" : ""}{label}</small>
       {!completed && <small>「提出情報を再読み込み」で確認してください。状態が変わらない場合は管理者へ連絡してください。</small>}
     </article>;
   })}{!files.length && !hasMissingFiles && <div className="empty">提出履歴はありません。</div>}</div>

@@ -4,7 +4,7 @@ type Receipt = {id:string;purpose:string;status:string;createdAt:string|null;fil
 type Props = {submissions:Receipt[];disabled:boolean;onCheck:(submissionId:string)=>Promise<void>};
 
 const statuses:Record<string,string>={
-  uploading:"アップロード待ち",processing:"転送中",paused_global:"転送一時停止",error:"転送エラー",completed:"保存済み",
+  uploading:"送信待ち",processing:"保存中",paused_global:"保存を一時停止中",error:"保存できませんでした",completed:"保存済み",
 };
 
 function receiptLabel(receipt:Receipt,index:number){

@@ -1,3 +1,4 @@
+import {userMessage} from "../../user-message";
 import {useEffect,useRef,useState} from "react";
 import {clearRegistryAttempt,loadRegistryAttempt,markRegistryCancellation,registryCancellationResult,registryOwner,
   registrySaveResult,reserveRegistryAttempt,type RegistryAttempt,type RegistryWrite,type RegistryKind} from "./automation-registry-attempt";
@@ -33,7 +34,7 @@ export default function AutomationRegistryPanel({companyId,uid,jobs,staff,api,de
       setAttempt(current=>JSON.stringify(current)===JSON.stringify(saved)?current:saved);
       if(saved)setSelection(current=>{const next=registrySelection(saved.request);return current.kind===next.kind&&current.targetId===next.targetId?current:next;});
       setHydrated(true);
-    }catch(failure){setError(failure instanceof Error?failure.message:"前回の登録記録を読み込めません。");setHydrated(false);setStatus("error");}
+    }catch(failure){setError(userMessage(failure,"前回の登録記録を読み込めません。"));setHydrated(false);setStatus("error");}
   }
   useEffect(()=>{
     mounted.current=true;heading.current?.focus();syncAttempt();
@@ -55,7 +56,7 @@ export default function AutomationRegistryPanel({companyId,uid,jobs,staff,api,de
       }
       if(!isCurrent()||ticket!==version.current)return;
       setView(loaded);setAssignedPerson(person);setForm(registryForm(loaded));setStatus("ready");
-    }catch(failure){if(isCurrent()&&ticket===version.current){setError(failure instanceof Error?failure.message:"現在の登録を確認できません。");setStatus("error");}}
+    }catch(failure){if(isCurrent()&&ticket===version.current){setError(userMessage(failure,"現在の登録を確認できません。"));setStatus("error");}}
   }
   useEffect(()=>{if(hydrated&&!attempt)void refresh();else if(attempt){version.current++;setView(null);setAssignedPerson(null);setStatus("ready");}},[hydrated,selection.kind,selection.targetId,attempt,reload]);
   function choose(kind:RegistryKind,targetId=kind==="binding"?jobs[0]?.id??"":kind==="person"?staff[0]?.id??"":""){
@@ -90,7 +91,7 @@ export default function AutomationRegistryPanel({companyId,uid,jobs,staff,api,de
       setAttempt(reserved.attempt);
       if(!reserved.created){setSelection(registrySelection(reserved.attempt.request));setMessage("前回の登録結果が未確認です。先に結果を確認してください。");return;}
       await deliver(reserved.attempt);
-    }catch(failure){if(isCurrent())setError(failure instanceof Error?failure.message:"登録結果を確認できません。");}
+    }catch(failure){if(isCurrent())setError(userMessage(failure,"登録結果を確認できません。"));}
     finally{if(isCurrent()){busyRef.current=false;setBusy(false);}}
   }
   async function recover(cancel=false){
@@ -100,7 +101,7 @@ export default function AutomationRegistryPanel({companyId,uid,jobs,staff,api,de
       const pending=cancel?await markRegistryCancellation(owner,attempt.request.requestId,isCurrent):loadRegistryAttempt(owner);
       if(!pending||!isCurrent()){if(isCurrent()){setAttempt(null);setMessage("登録記録が更新されています。最新の状態を確認してください。");}return;}
       setAttempt(pending);await deliver(pending);
-    }catch(failure){if(isCurrent())setError(failure instanceof Error?failure.message:"前回の操作結果を確認できません。");}
+    }catch(failure){if(isCurrent())setError(userMessage(failure,"前回の操作結果を確認できません。"));}
     finally{if(isCurrent()){busyRef.current=false;setBusy(false);}}
   }
   const disabled=busy||Boolean(attempt)||!hydrated;

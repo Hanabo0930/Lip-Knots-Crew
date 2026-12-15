@@ -107,9 +107,9 @@ function renderGate({ configured = true, user = null, authorized = false, retain
   const element = runInNewContext(gateJs, { React, firebaseConfigured: configured, user, adminAuthorized: authorized, adminShellRetained:retained, retryAdminTokenRef:{current:null}, adminSessionReady: ready, message, adminAuthorizationMessage: authMessage, loginMessage, loginBusy, login: () => {}, auth: {}, signOut: () => {} });
   return element ? renderToStaticMarkup(element) : null;
 }
-assert.match(renderGate(), /管理者Googleアカウント/);
+assert.match(renderGate(), /管理用のGoogleアカウント/);
 assert.match(renderGate({loginMessage:'synthetic login failure'}), /role="alert">synthetic login failure/);
-assert.match(renderGate({loginBusy:true}), /disabled=""[^>]*>Googleログイン中/);
+assert.match(renderGate({loginBusy:true}), /disabled=""[^>]*>ログイン中/);
 assert.doesNotMatch(renderGate({user:{uid:'synthetic-staff'},loginMessage:'synthetic login failure'}), /synthetic login failure/);
 assert.match(renderGate({ user: { uid: 'synthetic-staff' }, authMessage: '管理者アカウントでログインしてください。' }), /管理者アカウント/);
 assert.doesNotMatch(renderGate({ user: { uid: 'synthetic-staff' }, message: 'synthetic-private-message' }), /synthetic-private-message/);
@@ -129,7 +129,7 @@ assert.equal(shown.props.children[1].key,blocked.props.children[1].key);
 assert.equal(blocked.props.children[1].props.style.display,'none');
 assert.equal(blocked.props.children[1].props['aria-hidden'],true);
 assert.match(renderToStaticMarkup(blocked),/synthetic unsaved input/);
-assert.match(renderToStaticMarkup(blocked),/権限確認を再試行/);
+assert.match(renderToStaticMarkup(blocked),/もう一度確認する/);
 const authEffectStart=source.indexOf('  useEffect(() => {\n    const activeAuth=auth;');
 const bootstrapStart=source.indexOf(beginMarker,authEffectStart);
 assert.ok(source.slice(authEffectStart,bootstrapStart).includes('setAdminAuthorized(false);'), 'each auth event clears the previous account authorization');

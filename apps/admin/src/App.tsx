@@ -855,8 +855,8 @@ export default function App() {
       setIdentity(previous=>previous?.user===current?previous:{user:current,generation:(previous?.generation??0)+1});
     });
   },[]);
-  if(!identity)return <main className="login"><section><p role="status">認証状態を確認中です…</p></section></main>;
-  if(identity.user&&rejectedIdentity===identity.user)return <main className="login"><section><p role="alert">管理者の権限を確認できません。ログアウトして再度お試しください。</p><button onClick={()=>auth&&signOut(auth)}>ログアウト</button></section></main>;
+  if(!identity)return <main className="login"><section><img src="/logo.png" alt="Lip Knots" /><h1>管理画面</h1><p className="login-check" role="status">ログインを確認中です</p><p className="login-guide">そのままお待ちください。</p></section></main>;
+  if(identity.user&&rejectedIdentity===identity.user)return <main className="login"><section><img src="/logo.png" alt="Lip Knots" /><h1>管理画面</h1><p role="alert">管理者の権限を確認できませんでした。ログアウトして、管理用のアカウントを選び直してください。</p><button onClick={()=>auth&&signOut(auth)}>ログアウト</button></section></main>;
   return <AdminSession key={identity.generation} sessionUser={identity.user} onAuthorizationRejected={()=>setRejectedIdentity(identity.user)}/>;
 }
 
@@ -1173,7 +1173,7 @@ const [monthBusy, setMonthBusy] = useState(false);
       adminAuthEpochRef.current++;
       cancelDeferredLoads?.();cancelDeferredLoads=null;
       setAdminTokenChecking(false);setAdminAuthorized(false);setAdminShellRetained(false);setAdminSessionReady(false);
-      setAdminAuthorizationMessage("管理者の権限を確認できません。ログアウトして再度お試しください。");
+      setAdminAuthorizationMessage("管理者の権限を確認できませんでした。ログアウトして、管理用のアカウントを選び直してください。");
       onAuthorizationRejected();
     };
     const checkCurrentToken=(current:User)=>{
@@ -1202,12 +1202,12 @@ const [monthBusy, setMonthBusy] = useState(false);
               resumeAdminReads?.();return;
             }
           }
-          throw new Error("管理者の権限を確認できません。ログアウトして再度お試しください。");
+          throw new Error("管理者の権限を確認できませんでした。ログアウトして、管理用のアカウントを選び直してください。");
         }catch{
           if(!isCurrentCheck())return;
           tokenChecking=false;adminAuthorizationReadyRef.current=false;
           setAdminTokenChecking(false);setAdminAuthorized(false);
-          setAdminAuthorizationMessage("権限の確認に失敗しました。入力を保持したまま、確認を再試行できます。");
+          setAdminAuthorizationMessage("管理者の権限を確認できませんでした。入力内容は残っています。");
         }
       })();
     };
@@ -1300,7 +1300,7 @@ const [monthBusy, setMonthBusy] = useState(false);
           if(bootstrapData?.role!=="admin"||typeof bootstrapData.companyId!=="string"||!bootstrapData.companyId.trim())throw new Error("管理者アカウントでログインしてください。");
           const token=await current.getIdTokenResult(true);
           if(!isCurrentRun())return;
-          if(token.claims.role!=="admin"||token.claims.companyId!==bootstrapData.companyId)throw new Error("管理者の権限を確認できません。ログアウトして再度お試しください。");
+          if(token.claims.role!=="admin"||token.claims.companyId!==bootstrapData.companyId)throw new Error("管理者の権限を確認できませんでした。ログアウトして、管理用のアカウントを選び直してください。");
           authorizedIdentity={user:current,companyId:bootstrapData.companyId};
           let primaryStarted=false;
           let primaryFinished=false;
@@ -3848,15 +3848,15 @@ function downloadCsv(filename:string,content:string) {
       <main className="login">
         <section>
           <img src="/logo.png" alt="Lip Knots" />
-          <h1>Lip Knots Crew Admin</h1>
+          <h1>管理画面</h1>
           {user ? <>
-            <p role={adminAuthorizationMessage ? "alert" : "status"}>{adminAuthorizationMessage || "管理者アカウントを確認中です…"}</p>
-            {!!adminAuthorizationMessage&&retryAdminTokenRef.current&&<button onClick={()=>retryAdminTokenRef.current?.()}>権限確認を再試行</button>}
-            <button onClick={() => auth && signOut(auth)}>ログアウト</button>
+            {adminAuthorizationMessage?<p role="alert">{adminAuthorizationMessage}</p>:<><p className="login-check" role="status">ログインを確認中です</p><p className="login-guide">そのままお待ちください。</p></>}
+            {!!adminAuthorizationMessage&&retryAdminTokenRef.current&&<button onClick={()=>retryAdminTokenRef.current?.()}>もう一度確認する</button>}
+            <button className={!adminAuthorizationMessage||retryAdminTokenRef.current?"login-exit":undefined} onClick={() => auth && signOut(auth)}>ログアウト</button>
           </> : <>
-            <p>管理者Googleアカウントでログインしてください。</p>
+            <p>管理用のGoogleアカウントを選んでください。</p>
             {loginMessage&&<p role="alert">{loginMessage}</p>}
-            <button onClick={login} disabled={loginBusy}>{loginBusy?"Googleログイン中…":"Googleでログイン"}</button>
+            <button onClick={login} disabled={loginBusy}>{loginBusy?"ログイン中…":"Googleでログイン"}</button>
           </>}
         </section>
       </main>
@@ -3875,7 +3875,7 @@ function downloadCsv(filename:string,content:string) {
   );
 
   return (<>
-    {!adminAuthorized && <main className="login"><section><p role={adminAuthorizationMessage?"alert":"status"}>{adminAuthorizationMessage||"管理者の権限を確認中です…"}</p>{!adminTokenChecking&&retryAdminTokenRef.current&&<button onClick={()=>retryAdminTokenRef.current?.()}>権限確認を再試行</button>}<button onClick={()=>auth&&signOut(auth)}>ログアウト</button></section></main>}
+    {!adminAuthorized && <main className="login"><section><img src="/logo.png" alt="Lip Knots" /><h1>管理画面</h1>{adminAuthorizationMessage?<p role="alert">{adminAuthorizationMessage}</p>:<><p className="login-check" role="status">ログインを確認中です</p><p className="login-guide">そのままお待ちください。</p></>}{!adminTokenChecking&&retryAdminTokenRef.current&&<button onClick={()=>retryAdminTokenRef.current?.()}>もう一度確認する</button>}<button className={!adminAuthorizationMessage||retryAdminTokenRef.current?"login-exit":undefined} onClick={()=>auth&&signOut(auth)}>ログアウト</button></section></main>}
     <main data-motion={motionPaused?"paused":"active"} className={`shell admin-shell ${productionBlocked ? "production-blocked" : ""}`} style={!adminAuthorized?{display:"none"}:undefined} aria-hidden={!adminAuthorized||undefined}>
       <AdminAtmosphere/>
       <header>
@@ -3884,7 +3884,7 @@ function downloadCsv(filename:string,content:string) {
         <button className="ghost motion-toggle" onClick={toggleMotion} aria-pressed={motionPaused} aria-label={motionPaused?"背景の動きを再開":"背景の動きを止める"}><span aria-hidden="true">{motionPaused?"▷":"Ⅱ"}</span><span>{motionPaused?"背景を動かす":"動きを止める"}</span></button>
         {user && (
           <div className="header-actions">
-            <button className="ghost" onClick={enablePush} disabled={pushBusy || pushEnabled}>通知ON</button>
+            <button className="ghost" onClick={enablePush} disabled={pushBusy || pushEnabled}>{pushEnabled?"通知を受信中":pushBusy?"設定中…":"通知を受け取る"}</button>
             <button className="ghost" onClick={() => auth && signOut(auth)}>ログアウト</button>
           </div>
         )}
@@ -3892,7 +3892,7 @@ function downloadCsv(filename:string,content:string) {
       <AdminNavigation workspace={workspace} view={workspaceView} onSelect={openWorkspace}/>
       <div className="workspace-content">
       {!firebaseConfigured&&<div className="demo-mode-banner"><strong>LIVE DEMO v5.6</strong><span>実データ送信なし。案件・報告書・スタッフの業務画面を確認できます。</span></div>}
-      {message && <div className="message">{message}{shiftPreview&&(workspace!=="jobs"||workspaceView!=="import")&&<button className="ghost" onClick={()=>{openWorkspace("jobs","import");requestAnimationFrame(()=>{const panel=document.getElementById("shift-import");panel?.focus({preventScroll:true});panel?.scrollIntoView({block:"start"});});}}>原本の読取結果を見る</button>}</div>}
+      {message && <div className="message">{message}{shiftPreview&&(workspace!=="jobs"||workspaceView!=="import")&&<button className="ghost" onClick={()=>{openWorkspace("jobs","import");requestAnimationFrame(()=>{const panel=document.getElementById("shift-import");panel?.focus({preventScroll:true});panel?.scrollIntoView({block:"start"});});}}>シフト表の読み取り結果を見る</button>}</div>}
       {productionBlocked && (
         <div className={`production-stop-banner ${productionControl?.control.emergencyLock ? "locked" : "waiting"}`}>
           <strong>{productionControl?.control.emergencyLock ? "全体停止ロック作動中" : "本番公開ロック中"}</strong>
@@ -3903,7 +3903,7 @@ function downloadCsv(filename:string,content:string) {
         <div><div className="workspace-breadcrumb">管理画面 <span>/</span> {adminWorkspaces.find(item=>item.id===workspace)?.label}</div>
         <h1 id="workspace-heading" tabIndex={-1}>{workspaceViews[workspace].find(item=>item.id===workspaceView)?.label}</h1>
         <p className="workspace-description">{workspaceViews[workspace].find(item=>item.id===workspaceView)?.description}</p></div>
-        {workspace==="jobs"&&workspaceView==="list"&&<button className="ghost" onClick={()=>openWorkspace("jobs","import")}>原本を確認する <span aria-hidden="true">↗</span></button>}
+        {workspace==="jobs"&&workspaceView==="list"&&<button className="ghost" onClick={()=>openWorkspace("jobs","import")}>シフト表を確認する <span aria-hidden="true">↗</span></button>}
         <LiquidOrb/>
       </div>
       {workspace==="operations"&&firebaseConfigured&&operationsReadIndexes(workspaceView).length>0&&operationsLoadState!=="ready"&&<section className="panel" role="status">
@@ -3913,17 +3913,17 @@ function downloadCsv(filename:string,content:string) {
         <div className="sync-head">
           <div>
             <h2>シフト表の確認</h2>
-            <p>月別タブの「アプリへ取込確定」は、原本を変更しない読取同期です。応募の原本反映を確認してから実行してください。</p>
+            <p>応募者の名前がシフト表に入ったことを確認してから取り込んでください。元のシフト表は変更されません。</p>
           </div>
           <strong>{syncSummary}</strong>
         </div>
         <label>対象月（空欄は取込設定の範囲）<input type="month" value={shiftPreviewMonth} disabled={syncBusy} onChange={event=>{setShiftPreviewMonth(event.target.value);setShiftPreview(null);setSyncSummary("未実行");}}/></label>
         <div className="sync-actions">
           <button className="ghost" onClick={previewSheetSync} disabled={syncBusy}>
-            {syncBusy ? "処理中…" : "原本を読取プレビュー"}
+            {syncBusy ? "処理中…" : "取り込む前に内容を見る"}
           </button>
           <button onClick={runSheetSync} disabled={syncBusy}>
-            アプリへ取込確定
+            アプリに取り込む
           </button>
         </div>
         {shiftPreview&&<Suspense fallback={<p role="status">読取結果を表示中…</p>}><AdminShiftImportPreview preview={shiftPreview} demo={!firebaseConfigured}/></Suspense>}
@@ -3934,7 +3934,7 @@ function downloadCsv(filename:string,content:string) {
           <h2>今すぐ確認</h2>
           <p>事前連絡 未確認 <strong>{unresolved}件</strong></p>
           <p>再提出 確認待ち <strong>{pendingResubmissions}件</strong></p>
-          <p>スプシ書込 要確認 <strong>{actionableSheetIssues}件</strong></p>
+          <p>シフト表への反映 要確認 <strong>{actionableSheetIssues}件</strong></p>
           <div className="workspace-shortcuts"><button onClick={()=>openWorkspace("jobs")}>案件を確認</button><button onClick={()=>openWorkspace("submissions")}>報告書・再提出を確認</button></div>
         </article>
         <article className="panel">
@@ -4319,7 +4319,7 @@ function downloadCsv(filename:string,content:string) {
         <article><small>{dashboardMonth}売上（概算）</small><strong>{monthly?yen(monthly.finance.bookedInvoice):"集計待ち"}</strong></article>
         <article><small>粗利率（概算）</small><strong>{monthly?percent(monthly.finance.bookedGrossMargin):"集計待ち"}</strong></article>
         <article><small>現役スタッフ</small><strong>{staff.filter((profile) => profile.active !== false).length}名</strong></article>
-        <article><small>書込エラー</small><strong>{sheetIssues.length}件</strong></article>
+        <article><small>シフト表への反映エラー</small><strong>{sheetIssues.length}件</strong></article>
       </section></WorkspacePanel>
 
       <WorkspacePanel view="issues" activeView={workspaceView} visitedViews={visitedViews} group="overview" active={workspace} visited={visitedWorkspaces} ready={true}><Suspense fallback={<p role="status">書込エラーを読込中…</p>}><AdminSheetIssuePanel sheetIssues={sheetIssues} issuesBusy={issuesBusy} operationKeys={operationKeys} loadSheetIssues={loadSheetIssues} manualNextCursor={manualIssuesNextCursor} loadMoreManualIssues={()=>loadSheetIssues(undefined,false,manualIssuesNextCursor??undefined)} retrySheetIssue={retrySheetIssue} acknowledgeSheetIssue={acknowledgeSheetIssue} selectMonthlyTransfer={selectMonthlyTransfer}/></Suspense></WorkspacePanel>
@@ -4426,7 +4426,7 @@ function downloadCsv(filename:string,content:string) {
                     {job.status==="assigned" && !job.applicationAdminConfirmed && <button className="ghost compact" disabled={operationKeys.includes("job:"+job.id)||job.cancelled||job.sourceMissing||job.assignmentUnresolved||job.mailIntakeReviewRequired||(Boolean(job.mailIntake)&&job.pendingSourceWrite)||!job.assignedStaffId} onClick={()=>confirmJobApplication(job)}>応募確認</button>}
                     {job.applicationAdminConfirmed && !job.cancelled && job.status==="assigned" && <span className="mini-tag">管理者確認済み</span>}
                     <button className="ghost compact" onClick={()=>loadExpenseReview(job.id,true)}>経費</button>
-                    <button className="ghost compact" onClick={()=>openJobSheet(job)}>スプシ</button>
+                    <button className="ghost compact" onClick={()=>openJobSheet(job)}>シフト表を開く</button>
                     {isCancelledJob(job) ? (
                       <button className="ghost compact" onClick={() => restoreCancellation(job)} disabled={cancellationBusy}>復帰</button>
                     ) : (

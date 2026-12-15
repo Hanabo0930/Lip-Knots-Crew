@@ -1416,8 +1416,40 @@ body:has(.admin-shell) { background:#edf1ff; }
  .admin-shell .workspace-panel .job-directory .job-more-actions summary { min-height:44px; }
 }
 
+/* 案件一覧の縦移動はページに任せる。幅が足りないときだけ横に動かす。 */
+.admin-shell .workspace-panel .job-directory { container:crew-job-list / inline-size; }
+.admin-shell .workspace-panel .job-directory>.table-wrap {
+  min-width:0; max-height:none; overflow-x:auto; overscroll-behavior-y:auto;
+}
+@container crew-job-list (min-width:920px) {
+  .admin-shell .workspace-panel .job-directory>.table-wrap {
+    overflow:visible; overscroll-behavior:auto;
+  }
+  .admin-shell .job-directory-table thead th:first-child { border-top-left-radius:14px; }
+  .admin-shell .job-directory-table thead th:last-child { border-top-right-radius:14px; }
+}
+
 /* タッチ端末ではPC幅でも行操作の44pxを維持する。 */
 @media(pointer:coarse) {
  .admin-shell .workspace-panel .job-directory .job-row-actions button,
  .admin-shell .workspace-panel .job-directory .job-more-actions summary { min-height:44px; }
 }
+
+/* ログイン中は確認状況を中心にし、ログアウトと再確認を区別する。 */
+.login { min-height:100dvh; padding:clamp(16px,4vw,36px); background:#faf7f5; color:#372e35; }
+.login section { width:min(420px,100%); min-width:0; padding:32px clamp(20px,5vw,36px) 24px; border:1px solid #e6dcd9; border-radius:22px; box-shadow:0 10px 35px #563b4210; }
+.login img { display:block; width:134px; height:78px; margin:0 auto; }
+.login h1 { margin:12px 0 20px; font-size:clamp(25px,4vw,30px); letter-spacing:.06em; line-height:1.35; }
+.login p { font-size:16px; line-height:1.75; margin:12px 0 20px; overflow-wrap:anywhere; }
+.login p.login-check { display:flex; align-items:center; justify-content:center; gap:10px; margin:0; color:#703651; font-size:17px; font-weight:700; }
+.login-check::before { content:""; flex:0 0 auto; width:17px; height:17px; border:3px solid #ebd6df; border-top-color:#883e5d; border-radius:50%; animation:crew-login-progress 1.2s linear infinite; }
+@keyframes crew-login-progress { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce) { .login-check::before { animation:none; } }
+.login .login-guide { margin:4px 0 22px; color:#60565b; }
+.login [role=alert] { text-align:left; background:#fff2f1; color:#8a273a; padding:12px 16px; border-radius:12px; }
+.login button { min-height:48px; font-size:16px; background:#8a3b59; }
+.login .login-exit { width:auto; padding:10px 20px; background:transparent; color:#66535c; font-weight:500; text-decoration:underline; text-underline-offset:4px; }
+.login button+.login-exit { margin-top:10px; }
+.login button:focus-visible { outline:3px solid #702e51; outline-offset:3px; }
+.login .login-exit:hover { background:#f8eff2; color:#71334d; }
+.admin-shell .sidebar-caption span { color:#524d70; font-size:14px; }

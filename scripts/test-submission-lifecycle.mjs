@@ -2023,7 +2023,7 @@ function compileStaffWorkloadUI(){
  return {helpers:helpers.exports,source:transpile(functions)};
 }
 function staffWorkloadView(h,user,ui,today){
- const [ready, statuses]=[[],[]];
+ const [ready, statuses, liveLimits]=[[],[],[]];
  const noop=()=>{};
  function query(base,...parts){
   return parts.reduce((result,[method,...args])=>result[method](...args),base);
@@ -2035,6 +2035,7 @@ function staffWorkloadView(h,user,ui,today){
   getDocsFromServer:target=>target.get(),getDocs:target=>target.get(),
   authLoadVersionRef:{current:1},openJobsLoadVersionRef:{current:0},openJobsCursorRef:{},openJobsDateRef:{},
   pastShiftVersionRef:{current:0},upcomingShiftCursorRef:{},pastShiftDateRef:{},
+  setLiveOpenLimit:value=>liveLimits.push(value),
   setHasMoreOpenJobs:noop,setOpenJobsPageMessage:noop,setOpenJobsStatus:value=>statuses.push(value),
   setOpenJobs:items=>ready.push(...items),setExpandedOpenJobId:noop,
   setHasMoreUpcomingShifts:noop,setUpcomingShiftMessage:noop,
@@ -2046,6 +2047,7 @@ function staffWorkloadView(h,user,ui,today){
  return {open:async()=>{
   assert.equal(await ctx.loadOpenJobs(),true);
   assert.deepEqual(statuses,['loading','ready']);
+  assert.deepEqual(liveLimits,[100]);
   return ready;
  },shifts:()=>ctx.fetchMyJobs(user.staffId,user.companyId,true),tasks:()=>ctx.fetchTasks()};
 }

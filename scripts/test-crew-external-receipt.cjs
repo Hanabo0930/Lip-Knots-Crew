@@ -12,10 +12,16 @@ const clientRequire=createRequire(path.join(process.env.LKC_TEST_DEPENDENCY_ROOT
 const serverRequire=createRequire(path.join(process.env.LKC_TEST_SERVER_DEPENDENCY_ROOT||repoRoot,'package.json'));
 
 const sha=s=>crypto.createHash('sha256').update(s).digest('hex');
-class Stamp{constructor(ms){this.ms=ms;}get seconds(){return Math.floor(this.ms/1000);}get nanoseconds(){return Math.round((this.ms-this.seconds*1000)*1_000_000);}toMillis(){return this.ms;}toDate(){return new Date(this.ms);}static now(){return new Stamp(Date.now());}static fromMillis(ms){return new Stamp(ms);}static fromDate(date){return Stamp.fromMillis(date.getTime());}}
+class Stamp{constructor(ms){this.ms=ms;}get seconds(){return Math.floor(this.ms/1000);}get nanoseconds(){return Math.round((this.ms-this.seconds*1000)*1_000_000);}toMillis(){return this.ms;}toDate(){return new Date(this.ms);}static now(){return new Stamp(Clock.now());}static fromMillis(ms){return new Stamp(ms);}static fromDate(date){return Stamp.fromMillis(date.getTime());}}
 const DELETE={delete:true},FieldValue={serverTimestamp:()=>Stamp.now(),delete:()=>DELETE,increment:n=>({__increment:n})};
 function copy(x){if(x instanceof Stamp)return new Stamp(x.ms);if(Array.isArray(x))return x.map(copy);if(x&&typeof x==='object')return Object.fromEntries(Object.entries(x).map(([k,v])=>[k,copy(v)]));return x;}
-let clockOffset=0;class Clock extends Date{static now(){return Date.now()+clockOffset;}}
+// 合成案件の勤務日（12月6日）より前を起点とし、待ち時間の試験では従来どおり時刻を進める。
+const fixtureStart=Date.parse('2026-11-27T09:00:00+09:00');
+let clockOffset=0;
+class Clock extends Date{
+ constructor(...args){super(...(args.length?args:[Clock.now()]));}
+ static now(){return fixtureStart+clockOffset;}
+}
 let beforeTransaction=null,archiveReadHook=null,gasReadHook=null;
 let concurrentStopAtCommit=null,controlConflicts=0;
 let googleReadHandler=null;let operational=true,nativeCalls=0,documents=new Map(),writes=0,readerProvider=null,nativeHandler=null,txTail=Promise.resolve(),afterCommit=null,generated=0;
@@ -194,9 +200,9 @@ async function start(manual=false,modern=false,configure=()=>{},prepareOnly=fals
   assertProofMatchesOriginal(response.queueId);
   return {...f,queueId:response.queueId,response};
  }
- const entry=helpers.inspectCaseList([Projection.HEADERS.map(literal),f.cells],[[],[],helpers.LEDGER_HEADERS.map(literal),f.ledger],new Date().toISOString(),BOOK).jobs[0];
+ const entry=helpers.inspectCaseList([Projection.HEADERS.map(literal),f.cells],[[],[],helpers.LEDGER_HEADERS.map(literal),f.ledger],new Clock().toISOString(),BOOK).jobs[0];
  const approval={companyId:COMPANY,jobId,actorUid:OWNER,expectedSourceRevision:entry.source.sourceRevision,confirmedFields:{arrival:true,execution:true,headcount:true,dateMode:true,payOffer:true,vacancy:true},payOffer:{dailyWageJPY:10000,travelExpenses:'全額支給',communicationExpenses:'全額支給'}};
- const candidate=helpers.confirmedCaseListCandidate([Projection.HEADERS.map(literal),f.cells],[[],[],helpers.LEDGER_HEADERS.map(literal),f.ledger],CASE,approval,new Date().toISOString(),OWNER,BOOK);
+ const candidate=helpers.confirmedCaseListCandidate([Projection.HEADERS.map(literal),f.cells],[[],[],helpers.LEDGER_HEADERS.map(literal),f.ledger],CASE,approval,new Clock().toISOString(),OWNER,BOOK);
  const job=documents.get('jobs/'+jobId);Object.assign(job,{status:'open',publishable:true,recruitmentStopped:false,sourceReady:true,applicationUnconfirmed:false,basePay:10000,publicPayOffer:approval.payOffer,caseListPublication:{sourceRevision:entry.source.sourceRevision},...{clientName:candidate.client,storeName:candidate.store,makerName:candidate.manufacturer,menuName:candidate.menu,entryTime:candidate.arrival,workTime:candidate.execution}});
  documents.set('caseListApprovals/'+jobId,approval);
  const request={jobId,requestId:'synthetic_request_001',expectedJobRevision:job.revision,expectedSourceRevision:entry.source.sourceRevision};
@@ -229,7 +235,7 @@ function assertProofMatchesOriginal(queueId){
 }
 function archiveFixture(f,{formula=true}={}){
  const op=documents.get('caseListMonthlyOperations/'+sha(COMPANY+'|'+f.queueId)),selection=op.externalSelection,p=selection.gasPreview;
- const mapped=copy(selection.expectedMapped.business),at=new Date().toISOString(),day=Math.floor((Date.parse(at)+9*3600000)/86400000)+25569;
+ const mapped=copy(selection.expectedMapped.business),at=new Clock().toISOString(),day=Math.floor((Date.parse(at)+9*3600000)/86400000)+25569;
  mapped[8]={...mapped[8],userEnteredValue:formula?{formulaValue:load('case-list-gas-date-formula').expectedStaffDateFormula(3,NAME,day)}:{numberValue:day},effectiveValue:{numberValue:day},userEnteredFormat:{...(mapped[8].userEnteredFormat??{}),numberFormat:{type:'DATE',pattern:'m/d(ddd)'}}};mapped[8].effectiveFormat=copy(mapped[8].userEnteredFormat);
  mapped[17]={...mapped[17],...literal('作成中'),userEnteredFormat:{...(mapped[17].userEnteredFormat??{}),backgroundColorStyle:{rgbColor:{red:244/255,green:162/255,blue:97/255}}}};mapped[17].effectiveFormat=copy(mapped[17].userEnteredFormat);
  // This is an explicitly synthetic final state, not proof of actual GAS execution.
@@ -1372,7 +1378,7 @@ async function requestPreArchiveBoundary(f){
  await test('whole functions keep Source reappearance fence even at original unchanged revision and after disappearance',async()=>{
   const f=await start(false),original=copy(f.sourceBeforeApplication),originalLedger=copy(f.ledgerBeforeTransfer);archiveFixture(f);await reconcile(f);
   sheetsData.get(2026101601).set(2,original);sheetsData.get(2026102605).set(4,originalLedger);
-  const restored=helpers.inspectCaseList([Projection.HEADERS.map(literal),original],[[],[],helpers.LEDGER_HEADERS.map(literal),originalLedger],new Date().toISOString(),BOOK).jobs[0];
+  const restored=helpers.inspectCaseList([Projection.HEADERS.map(literal),original],[[],[],helpers.LEDGER_HEADERS.map(literal),originalLedger],new Clock().toISOString(),BOOK).jobs[0];
   assert.equal(restored.source.sourceRevision,documents.get('jobs/'+jobId).caseListSource.sourceRevision,'test must reproduce unchanged-revision early return');
   await importer.executeCaseListImport(COMPANY,'commit',OWNER,owner.auth.token);
   assert.equal(documents.get('jobs/'+jobId).externalImportReviewRequired,true);
@@ -1398,7 +1404,7 @@ async function requestPreArchiveBoundary(f){
  });
  await test('foreign company lease is preserved without Sheets reads',async()=>{
   const f=await start(false);archiveFixture(f);
-  const key='caseListSyncLocks/'+COMPANY;documents.set(key,{tokenId:'foreign',activeUntil:Stamp.fromMillis(Date.now()+120000)});const n=requests.length;
+  const key='caseListSyncLocks/'+COMPANY;documents.set(key,{tokenId:'foreign',activeUntil:Stamp.fromMillis(Clock.now()+120000)});const n=requests.length;
   await assert.rejects(()=>reconcile(f),/EXTERNAL_COMPANY_LEASE_ACTIVE/);assert.equal(requests.length,n);assert.equal(documents.get(key).tokenId,'foreign');
  });
  await test('lost response AFTER metadata commit recovers same acceptance without new Sheets reads',async()=>{
@@ -1430,8 +1436,8 @@ async function requestPreArchiveBoundary(f){
  await test('V17 RESULT A cancellation cannot be published while legacy A semantics remain separate',async()=>{
   const f=resetFixture(false,true);f.cells[0]=literal(true);
   const rows=[Projection.HEADERS.map(literal),f.cells],ledger=[[],[],helpers.LEDGER_HEADERS.map(literal),f.ledger];
-  const entry=helpers.inspectCaseList(rows,ledger,new Date().toISOString(),BOOK).jobs[0];assert(entry.holdReasons.includes('LEDGER_SOURCE_CANCELLATION_REVIEW'));
-  assert.throws(()=>helpers.confirmedCaseListCandidate(rows,ledger,CASE,{expectedSourceRevision:entry.source.sourceRevision,confirmedFields:{vacancy:true}},new Date().toISOString(),OWNER,BOOK),/CASE_LIST_ASSIGNMENT_RECONCILIATION_REQUIRED/);
+  const entry=helpers.inspectCaseList(rows,ledger,new Clock().toISOString(),BOOK).jobs[0];assert(entry.holdReasons.includes('LEDGER_SOURCE_CANCELLATION_REVIEW'));
+  assert.throws(()=>helpers.confirmedCaseListCandidate(rows,ledger,CASE,{expectedSourceRevision:entry.source.sourceRevision,confirmedFields:{vacancy:true}},new Clock().toISOString(),OWNER,BOOK),/CASE_LIST_ASSIGNMENT_RECONCILIATION_REQUIRED/);
  });
 
  for(const manual of [false,true])await test('V22 archived row moves by later insertion without trusting its obsolete row hint '+(manual?'manual':'application'),async()=>{

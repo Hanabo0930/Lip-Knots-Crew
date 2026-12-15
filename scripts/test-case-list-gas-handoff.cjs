@@ -7,6 +7,9 @@ const {google}=serverRequire('googleapis'),OAuth2Client=google.auth.OAuth2;
 const {createHandoff,hash,PROTOCOL}=require('../functions/src/case-list-gas-handoff-core.cjs');
 const pair=crypto.generateKeyPairSync('rsa',{modulusLength:2048}),other=crypto.generateKeyPairSync('rsa',{modulusLength:2048});
 const publicPem=pair.publicKey.export({type:'spki',format:'pem'}),AUD='123456789-synthetic.apps.googleusercontent.com',ISS='https://accounts.google.com';
+// 署名の有効期限と引き継ぎ期限を同じ試験時刻で照合する。実時間のタイマーは変更しない。
+const {mock}=require('node:test');
+mock.timers.enable({apis:['Date'],now:productFixture().Clock.now()});
 const SUB='100000000000000001',NOW=Date.now(),SECOND=Math.floor(NOW/1000),results=[];
 const copy=x=>JSON.parse(JSON.stringify(x));
 function jwt(changes={},key=pair.privateKey,header={alg:'RS256',kid:'synthetic_public_key',typ:'JWT'}){
@@ -215,5 +218,5 @@ function productFixture(){
  const report={tests:results.length,passed:results.filter(x=>x.passed).length,failed:results.filter(x=>!x.passed).length,results,actualGoogleLibrarySignatureChecks:true,actualUnregisteredHandler:true,actualOriginalDomainReader:true,syntheticTransientKeysOnly:true,realGoogleTokensIssued:0,realServiceCalls:0,businessWrites:0,publicRouteAdded:false,liveAudience:'UNCONFIGURED',realAuthenticationAcceptance:false};
  if(process.env.LKC_HANDOFF_TEST_REPORT)fs.writeFileSync(process.env.LKC_HANDOFF_TEST_REPORT,JSON.stringify(report,null,2)+'\n');
  console.log(JSON.stringify({tests:report.tests,passed:report.passed,failed:report.failed,failures:results.filter(x=>!x.passed)},null,2));if(report.failed)process.exitCode=1;
-})().catch(()=>{console.error('HANDOFF_TEST_SETUP_FAILED');process.exitCode=1;});
+})().catch(()=>{console.error('HANDOFF_TEST_SETUP_FAILED');process.exitCode=1;}).finally(()=>mock.timers.reset());
 

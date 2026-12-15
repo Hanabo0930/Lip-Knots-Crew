@@ -84,8 +84,12 @@ try{
  const panel=page.getByRole("region",{name:"メールからの応募",exact:true});await panel.getByRole("button",{name:"この内容で応募する",exact:true}).waitFor();assert.equal(chunks.length,1);
  await panel.getByRole("button",{name:"閉じる",exact:true}).click();await page.waitForFunction(()=>document.activeElement?.textContent==="メールからの応募を確認");
  await open.click();await panel.getByRole("button",{name:"この内容で応募する",exact:true}).click();await panel.getByText("応募を受け付けました。シフトで担当の確認状況を確認してください。",{exact:true}).waitFor();
- await panel.getByRole("button",{name:"シフトで応募結果を確認",exact:true}).click();await page.getByRole("heading",{name:"自分のシフト",exact:true}).waitFor();assert.equal(await page.getByRole("button",{name:/デモ募集店舗 .*のシフトを確認/}).count(),1);
- assert.deepEqual(errors,[]);await page.close();findings.push({actualApp:"demo-route-lazy-load-confirm-shift",passed:true});
+ await panel.getByRole("button",{name:"シフトで応募結果を確認",exact:true}).click();await page.getByRole("heading",{name:"自分のシフト",exact:true}).waitFor();
+ const pending=page.getByRole("region",{name:"確認待ちの手配",exact:true});
+ await pending.getByText(/デモ募集店舗/).waitFor();
+ assert.equal(await page.getByRole("button",{name:/デモ募集店舗 .*のシフトを確認/}).count(),0);
+ assert.equal(await page.getByRole("region",{name:"選択したシフトの詳細",exact:true}).count(),0);
+ assert.deepEqual(errors,[]);await page.close();findings.push({actualApp:"demo-route-lazy-load-pending-shift",passed:true});
  console.log("メール応募画面: 不正応答16種、確認版・勤務条件表示、3画面幅、キーボード、25件制限、通信失敗・再試行・確定後保持・閉じた後の遅延応答、実Appデモ導線を確認。");
  if(output)writeFileSync(resolve(output,"result.json"),JSON.stringify({findings,cloudAccess:false},null,2));
 }finally{await browser?.close();await server.close();}

@@ -84,7 +84,7 @@ try{
    await jobsPage.clock.install({time:new Date('2026-09-09T12:00:00Z')});
    await jobsPage.route('**/*',route=>{const url=new URL(route.request().url());return url.hostname==='127.0.0.1'||['data:','blob:'].includes(url.protocol)?route.continue():route.abort();});
    await jobsPage.goto('http://127.0.0.1:'+server.httpServer.address().port);
-   await jobsPage.locator('.bottom-nav').getByRole('button',{name:/案件/}).click();
+   await jobsPage.locator('.bottom-nav').getByRole('button',{name:/仕事を探す/}).click();
    const card=jobsPage.locator('.open-job');assert.equal(await card.count(),1);
    const focusTarget=preserveFocus?jobsPage.getByRole('button',{name:'募集案件を更新',exact:true}):card.getByRole('button',{name:'詳細を見る',exact:true});
    await focusTarget.focus();assert.equal(await focusTarget.evaluate(el=>document.activeElement===el),true);

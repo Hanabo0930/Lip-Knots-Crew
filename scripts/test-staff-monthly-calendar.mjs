@@ -33,7 +33,7 @@ const Calendar=moduleFrom('apps/staff/src/MonthlyShiftCalendar.tsx',{'react':Rea
 const html=renderToStaticMarkup(React.createElement(Calendar,{jobs:[confirmed,{...confirmed,id:'pending',dateKey:'2026-11-03',applicationUnconfirmed:true}],today:'2026-11-01',onSelect:()=>{}}));
 assert.ok(html.includes('2026-11-02の勤務予定 1件を表示'));
 assert.ok(!html.includes('2026-11-03の勤務予定'));
-assert.ok(html.includes('scope="col"'));assert.ok(html.includes('読み込んだシフト'));
+assert.ok(html.includes('scope="col"'));assert.ok(html.includes('読み込んだ分のみ表示中'));
 console.log('Monthly calendar model/render: PASS (month boundaries/leap years, pending phases, cancellation, duplicate stop, loaded-data wording)');
 if(process.argv.includes('--browser')){
  const {createServer}=await import('vite');const {chromium}=await import('playwright');

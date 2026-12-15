@@ -71,7 +71,7 @@ export default defineConfig({
       injectManifest: { globPatterns: ["**/*.{html,js,css,png,svg,ico}"] },
       manifest: {
         name: "Lip Knots Crew Admin",
-        short_name: "Crew Admin",
+        short_name: "管理画面",
         description: "Lip Knots Crew 管理者画面",
         theme_color: "#f6dce6",
         background_color: "#ffffff",

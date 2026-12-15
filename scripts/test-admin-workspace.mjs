@@ -210,7 +210,7 @@ try{
   await consoleLoaded;
   assert.ok([...scripts].some(path=>path.includes('ProductionAcceptanceRollbackConsole')),'Operational console must become available on demand');
   await nav.getByRole('button',{name:'概要',exact:true}).click();
-  await sub('書戻しの確認');
+  await sub('シフト表への反映');
   const issuePanel=page.locator('.issue-panel');
   await issuePanel.getByRole('heading',{name:'シフト表の反映確認',exact:true}).waitFor();
   await issuePanel.getByRole('button',{name:'再読込',exact:true}).click();

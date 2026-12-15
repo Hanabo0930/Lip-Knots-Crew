@@ -49,7 +49,7 @@ export default function AdminExpensePanel({expenseHoldReason,expenseCompletionHo
         {holdReason&&<p className="expense-sync-note" id="expense-hold-reason" role="status">{holdReason}</p>}
         {!holdReason&&expenseCompletionHoldReason&&<p className="expense-sync-note" id="expense-completion-hold-reason" role="status">{expenseCompletionHoldReason} 下書きは一時保存できます。</p>}
         {(expenseStatus==="queued"||expenseStatus==="書込待ち")&&<p className="expense-sync-note" role="status">スプレッドシートへの反映はまだ確認できていません。時間をおいて「読込」で確認してください。</p>}
-        {expenseStatus==="error"&&<p className="expense-sync-note" role="status">反映状況の確認が必要です。原本への書込み後に確認が止まっている場合もあります。再送する前に「スプシ該当行」で原本と入力内容を照合し、「読込」で最新状態を確認してください。書込エラー・競合は「概要」の「スプシ書込エラー・競合」で確認できます。</p>}
+        {expenseStatus==="error"&&<p className="expense-sync-note" role="status">反映状況の確認が必要です。原本への書込み後に確認が止まっている場合もあります。再送する前に「シフト表でこの案件を見る」で原本と入力内容を照合し、「読込」で最新状態を確認してください。書込エラー・競合は「概要」の「シフト表への反映」で確認できます。</p>}
         {(jobs.length>100||jobQuery)&&<label className="expense-job-search">経費対象を検索
           <input type="search" value={jobQuery} onChange={event=>{setJobQuery(event.target.value);setJobPage(0);}} placeholder="日付・店舗・担当者・案件ID"/>
         </label>}
@@ -95,7 +95,7 @@ export default function AdminExpensePanel({expenseHoldReason,expenseCompletionHo
         <div className="sync-actions">
           <button className="ghost" onClick={saveExpenseDraft} disabled={expenseBusy||!expenseReady||Boolean(holdReason)} aria-describedby={holdReason?"expense-hold-reason":undefined}>一時保存</button>
           <button onClick={completeExpense} disabled={expenseBusy||!expenseReady||Boolean(holdReason||expenseCompletionHoldReason)} aria-describedby={holdReason?"expense-hold-reason":expenseCompletionHoldReason?"expense-completion-hold-reason":undefined}>{caseListJob&&(holdReason||expenseCompletionHoldReason)?"経費確定は保留中":"確認完了・書込待ちへ"}</button>
-          <button className="ghost" onClick={openSheet} disabled={!selectedInList}>スプシ該当行</button>
+          <button className="ghost" onClick={openSheet} disabled={!selectedInList}>シフト表でこの案件を見る</button>
         </div>
       </section>);
 }

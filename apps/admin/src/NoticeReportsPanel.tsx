@@ -1,3 +1,4 @@
+import {userMessage} from "../../user-message";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {noticePage,noticeReasons,noticeStateLabels,noticeStatusLabels,type NoticePage} from "./notice-reports";
 export type NoticeReportsApi={list:(jobId:string,cursor?:string)=>Promise<unknown>};
@@ -16,7 +17,7 @@ export default function NoticeReportsPanel({companyId,uid,jobId,jobLabel,api,dem
   try{const cursor=target.at(-1),result=noticePage(await apiRef.current.list(jobId,cursor),jobId,cursor);
    if(!isCurrent()||ticket!==version.current)return;focusPending.current=focus?{owner,ticket}:null;setPage(result);
 
-  }catch(failure){if(isCurrent()&&ticket===version.current)setError(failure instanceof Error?failure.message:"連絡結果を取得できませんでした。もう一度お試しください。");}
+  }catch(failure){if(isCurrent()&&ticket===version.current)setError(userMessage(failure,"連絡結果を取得できませんでした。もう一度お試しください。"));}
   finally{if(isCurrent()&&ticket===version.current){busyRef.current=false;setLoading(false);}}
  }
  useEffect(()=>{mounted.current=true;heading.current?.focus();void load([undefined]);return()=>{mounted.current=false;version.current++;busyRef.current=false;};},[owner]);

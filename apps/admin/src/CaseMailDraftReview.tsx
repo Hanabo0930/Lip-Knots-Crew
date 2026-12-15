@@ -1,3 +1,4 @@
+import {userMessage} from "../../user-message";
 import { useRef, useState, useEffect } from "react";
 import { mailCandidateRequirements, type MailApi, type MailCandidate } from "./case-mail-review";
 const labels = [["workDate","実施日"],["clientName","クライアント"],["storeName","店舗"],["makerName","メーカー"],["menuName","メニュー"],["entryTime","入店時間"],["workTime","実施時間"]] as const;
@@ -14,7 +15,7 @@ export default function CaseMailDraftReview({receiptId,candidate,api,busy,onBusy
       if(!mounted.current)return;
       if(result?.ok!==true||result.confirmed!==true||result.receiptId!==receiptId||result.candidateId!==candidate.candidateId)throw Error("確認結果を読み取れませんでした。");
       setUncertain(true);setWhole(false);setSingle(false);setMessage("原文との確認を記録しました。内容を再読込してから下書きを作成できます。");
-    }catch(error){if(mounted.current){setUncertain(true);setWhole(false);setSingle(false);setMessage((error instanceof Error?error.message:"通信結果を確認できません。")+" 受信内容を再読込し、保存結果を確認してください。");}}
+    }catch(error){if(mounted.current){setUncertain(true);setWhole(false);setSingle(false);setMessage((userMessage(error,"通信結果を確認できません。"))+" 受信内容を再読込し、保存結果を確認してください。");}}
     finally{sending.current=false;onBusy(false);}
   }
   return <section className="locked-note mail-draft-review" aria-label="原文との照合と補正"><h4>原文との照合と補正</h4>

@@ -1,10 +1,11 @@
+import {userMessage} from "../../user-message";
 import CampaignRegistrationPanel,{type CampaignApi} from "./CampaignRegistrationPanel";
 import {parseCampaignImportText,campaignFromImport,type CampaignImportSource} from "./campaign-import";
 import type {MailCampaign} from "./campaign-registration";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {IMPORT_TARGET_LIMIT,appImportSnapshotResult,type ImportTargets,type ImportSnapshotResult} from "./import-snapshot";
 export type ImportSnapshotApi={read:(targets:ImportTargets)=>Promise<unknown>};
-const messageOf=(failure:unknown)=>failure instanceof Error?failure.message:"照合データを取得できませんでした。もう一度お試しください。";
+const messageOf=(failure:unknown)=>userMessage(failure,"照合データを取得できませんでした。もう一度お試しください。");
 export default function ImportSnapshotPanel({companyId,uid,api,registrationApi,demo=false,demoTargets,demoSource,onClose}:{companyId:string;uid:string;api:ImportSnapshotApi;registrationApi?:CampaignApi;demo?:boolean;demoTargets?:ImportTargets;demoSource?:unknown;onClose:()=>void}){
  const owner=companyId+":"+uid,ownerRef=useRef(owner);ownerRef.current=owner;
  const apiRef=useRef(api);apiRef.current=api;

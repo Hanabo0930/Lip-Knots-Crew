@@ -1,9 +1,10 @@
+import {userMessage} from "../../user-message";
 import {useEffect,useRef,useState} from "react";
 import {CAMPAIGN_FILE_LIMIT,parseCampaignText,campaignPreview,campaignRequest,campaignResult,campaignCancelResult,campaignOwner,
   loadCampaignAttempt,reserveCampaignAttempt,cancelCampaignAttempt,clearCampaignAttempt,
   type MailCampaign,type CampaignRequest,type CampaignPreview,type CampaignResult,type CampaignAttempt} from "./campaign-registration";
 export type CampaignApi={preview:(campaign:MailCampaign)=>Promise<unknown>;register:(request:CampaignRequest)=>Promise<unknown>;cancel:(request:CampaignRequest)=>Promise<unknown>};
-const messageOf=(error:unknown)=>error instanceof Error?error.message:"募集を確認できませんでした。もう一度お試しください。";
+const messageOf=(error:unknown)=>userMessage(error,"募集を確認できませんでした。もう一度お試しください。");
 export default function CampaignRegistrationPanel({companyId,uid,api,demo=false,demoSample,initialCampaign,onClose}:{companyId:string;uid:string;api:CampaignApi;
   demo?:boolean;demoSample?:()=>Promise<MailCampaign>;initialCampaign?:MailCampaign;onClose:()=>void}){
   const owner=campaignOwner(companyId,uid),ownerRef=useRef(owner);ownerRef.current=owner;

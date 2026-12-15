@@ -344,6 +344,72 @@ hr { border:0; border-top:1px solid #eee; margin:24px 0; }
 
 .precontact-readiness { padding:12px 14px; border:1px solid #dfc5ce; border-radius:13px; background:#fff4f7; color:#563b47; line-height:1.7; overflow-wrap:anywhere; }
 
+.bottom-nav button { min-width:0; min-height:54px; line-height:1.35; font-size:clamp(12px,3.4vw,16px); padding-inline:2px; }
+.bottom-nav button[aria-current="page"] { font-weight:800; box-shadow:inset 0 3px currentColor; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline:3px solid #754674; outline-offset:2px; }
+
+.task-switch { display:flex; flex-wrap:wrap; gap:6px; margin:14px 0; }
+.task-switch button { flex:auto; padding:10px 8px; min-height:46px; font-size:15px; color:#60344a; background:white; border:1px solid #e3cbd8; border-radius:12px; }
+.task-switch button[aria-pressed=true] { background:#783953; color:white; border-color:#783953; }
+.hero-card .task-list .task-card { display:grid; position:relative; grid-template-columns:minmax(0,1fr); padding:14px 36px 14px 14px; gap:5px; box-shadow:none; line-height:1.45; background:white; color:#3d2536; }
+.hero-card .task-card strong { font-size:18px; }
+.hero-card .task-card span { font-size:15px; color:#544652; }
+.hero-card .task-card i { position:absolute; right:14px; top:50%; transform:translateY(-50%); color:#823953; font-size:26px; font-style:normal; }
+.hero-card .task-card .task-timing { display:flex; flex-wrap:wrap; align-items:center; gap:7px; color:#67324d; font-weight:650; }
+.hero-card .task-card .task-timing:empty { display:none; }
+.hero-card .task-card .task-timing small { background:#fff0d3; color:#793c08; padding:3px 9px; border-radius:7px; font-size:14px; }
+.hero-card .task-card.overdue .task-timing small { background:#fae7eb; color:#97223c; }
+.hero-card .task-card.overdue { border-left:5px solid #ac3755; }
+.hero-card .task-card.urgent { border-left:5px solid #cd7d32; }
+.hero-card .task-list button:focus-visible { outline:3px solid #784063; outline-offset:2px; }
+
+/* 親指で押せる下部メニューと、期限・提出先が読めるホーム。 */
+.hero-card .task-list .task-card { border-radius:14px; border:1px solid #e4dadd; gap:5px; padding:13px 32px 13px 14px; text-align:left; overflow-wrap:anywhere; }
+.hero-card .task-list .task-card.urgent { border-left:4px solid #c76a1b; }
+.hero-card .task-list .task-card.overdue { border-left:4px solid #ac3755; }
+.hero-card .task-card .task-timing { font-size:15px; line-height:1.5; font-variant-numeric:tabular-nums; }
+.hero-card .task-card .task-timing small { font-weight:700; }
+.hero-card .task-list .task-card strong { color:#302630; font-weight:700; font-size:18px; }
+.hero-card .task-list .task-card>span:not(.task-timing) { color:#584751; font-size:16px; }
+.hero-card .task-switch { display:grid; grid-template-columns:1fr 1.35fr; gap:4px; padding:4px; border-radius:14px; background:#f5edf1; }
+.hero-card .task-switch button { border:none; background:transparent; padding:8px 2px; font-size:15px; min-height:48px; border-radius:10px; line-height:1.4; }
+.hero-card .task-switch button[aria-pressed=true] { background:#74304e; color:#fff; }
+nav.bottom-nav { padding:4px 3px calc(4px + env(safe-area-inset-bottom)); gap:1px; box-shadow:0 -4px 15px #5b33400a; }
+nav.bottom-nav button { display:flex; flex-direction:column; justify-content:center; align-items:center; gap:5px; font-size:clamp(12px,3.45vw,16px); padding:7px 0; line-height:1.25; color:#564751; min-height:60px; border-radius:12px; }
+nav.bottom-nav button[aria-current=page] { box-shadow:none; background:#f6e7ee; color:#76254e; }
+nav.bottom-nav button svg { flex:none; }
+@media(max-width:420px) { .hero-card { padding:15px 13px; } .hero-card .task-switch button { font-size:14px; } }
+@media(max-width:350px) { .hero-card .task-switch { grid-template-columns:1fr; } }
+
+.crew-vacancies > .section-heading,.section-heading:has(>h2[tabindex="-1"]):has(+.muted) { flex-direction:row; flex-wrap:wrap; align-items:center; gap:8px; }
+.crew-vacancies>.section-heading>h2,.section-heading:has(+.muted)>h2 { font-size:21px; margin:0; }
+.crew-vacancies>.section-heading>button,.section-heading:has(+.muted)>button { font-size:14px; padding:10px; min-height:44px; }
+.crew-vacancies > p { margin:10px 0; }
+.crew-vacancies .open-job-search { margin:12px 0; padding:14px; }
+.crew-vacancies .open-job-search-input { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px; }
+.crew-vacancies .open-job-search-input input { width:100%; font-size:16px; padding:10px; }
+.crew-vacancies .open-job-search-input button { padding-inline:10px; font-size:14px; }
+.crew-vacancies .open-job-search-input button:disabled:not([aria-busy=true]) { opacity:.65; }
+.crew-vacancies .open-job-search p:empty { display:none; }
+.crew-vacancies .open-job .date { font-size:16px; font-weight:700; }
+.crew-vacancies .open-job h3 { font-size:19px; line-height:1.5; }
+.submission-panel .submission-identity { display:block; padding:13px 14px; margin:12px 0; }
+.submission-panel .submission-identity h2 { color:inherit; margin:0 0 5px; font-size:20px; }
+.submission-panel .submission-identity strong { display:block; text-align:left; font-size:15px; font-weight:500; line-height:1.5; }
+.submission-panel .submission-identity.report { color:#753c0d; }
+.submission-panel .submission-identity.sales_floor { color:#195579; }
+.submission-panel .submission-step-label { font-size:15px; font-weight:650; }
+.submission-panel .submission-type-picker>div { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.submission-panel .submission-type-button { min-height:50px; font-size:16px; padding-inline:4px; }
+.submission-panel .submission-type-button[aria-pressed=true]::before { content:"✓ "; }
+.contact-panel textarea { display:block; width:100%; min-height:105px; padding:12px; font:inherit; font-size:16px; color:#352631; background:#fff; border:1px solid #cabfc6; border-radius:12px; }
+.contact-panel :is(a,summary) { overflow-wrap:anywhere; }
+.contact-panel summary { padding:13px 0; min-height:46px; }
+@media(max-width:350px) { .crew-vacancies .open-job-search-input { grid-template-columns:minmax(0,1fr); } }
+
+.open-job .actions button{padding-inline:5px;min-height:48px;font-size:1rem;text-wrap:balance}
+@media(max-width:399px){.open-job .actions{display:grid;grid-template-columns:1fr}.open-job .actions button{width:100%}}
+
 /* Larger text and controls are limited to the past-shift history screen. */
 .past-history-shell { font-size:18px; line-height:1.6; }
 .past-history-shell button,.past-shift-history select { min-height:48px; min-width:48px; font-size:18px; white-space:normal; }

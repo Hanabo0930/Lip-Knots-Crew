@@ -136,7 +136,7 @@ for(const options of [{missingIdentity:true},{identity:{revokedAt:new Timestamp(
 for(const status of ["paused_global","error"]){
  const f=fixture({receipt:{status,completedFiles:0,errorMessage:status==="error"?"synthetic transfer error":null}});
  await f.ctx.recheckSubmissionProcessing("receipt-1");assert.equal(f.state.api.length,1);assert.equal(f.state.refresh.length,0);
- assert.match(f.state.messages.at(-1),status==="error"?/エラー/:/一時停止/);assert.equal(f.ctx.processingSubmission,false);record(status+" stays held; recovery does not retry transfer");
+ assert.match(f.state.messages.at(-1),status==="error"?/保存できなかったファイルがあります。もう一度送らず/:/一時停止/);assert.equal(f.ctx.processingSubmission,false);record(status+" stays held; recovery does not retry transfer");
 }
 {
  const f=fixture({failure:true});await f.ctx.recheckSubmissionProcessing("receipt-1");

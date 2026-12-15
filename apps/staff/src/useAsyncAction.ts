@@ -5,7 +5,7 @@ type RunOptions = {
   setMessage: (message: string) => void;
 };
 
-export function useAsyncAction() {
+export function useAsyncAction(formatError:(error:unknown)=>string = error=>error instanceof Error ? error.message : String(error)) {
   const [pendingKeys, setPendingKeys] = useState<Set<string>>(() => new Set());
   const pendingRef = useRef(pendingKeys);
   pendingRef.current = pendingKeys;
@@ -22,7 +22,7 @@ export function useAsyncAction() {
       await action();
       if (options?.successMessage) options.setMessage(options.successMessage);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = formatError(error);
       options?.setMessage(message);
       throw error;
     } finally {
@@ -31,7 +31,7 @@ export function useAsyncAction() {
       pendingRef.current = finished;
       setPendingKeys(finished);
     }
-  }, []);
+  }, [formatError]);
 
   return { isPending, run };
 }

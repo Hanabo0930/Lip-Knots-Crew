@@ -1,3 +1,4 @@
+import {userMessage} from "../../user-message";
 import { useEffect, useRef, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { httpsCallable, type Functions } from "firebase/functions";
@@ -66,7 +67,7 @@ export default function RecruitmentDraftPanel({ jobs, functions, demo, entryOpen
         <td>{job.workDate}</td><td>{job.storeName}</td><td>{job.makerName} {job.menuName}</td>
       </tr>)}</tbody></table></div>}
       <div className="sync-actions"><button disabled={busy || !ids.length || !region} onClick={() => void runDraft()}>{busy ? "照合中…" : `${ids.length}件の募集文を作成`}</button></div>
-      {message && <p role="status">{message}</p>}
+      {message && <p role="status">{userMessage(message)}</p>}
       {draft && <div>
         <p>{draft.region}・{draft.caseCount}件／確認日時 {new Date(draft.validatedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}</p>
         <label>作成した件名<input aria-label="作成した件名" readOnly value={draft.subject} /></label><button className="ghost" disabled={busy} onClick={() => void runDraft("subject")}>再照合して件名をコピー</button>

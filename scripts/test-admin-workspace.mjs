@@ -154,7 +154,7 @@ try{
  else{
   assert.ok(!initial.scripts.some(path=>path.includes('AdminJobNotification')),'Notification panel must not load without a matching URL');
   assert.ok(!initial.scripts.some(path=>path.includes('ProductionAcceptanceRollbackConsole')),'Operational console must not load at startup');
-  assert.equal(initial.visibleHeadings[0],'今すぐ確認');
+  assert.equal(initial.visibleHeadings[0],'確認が必要なこと');
   // 認証APIに接続せず、ログイン時に追加される同じヘッダー操作の幅だけ検証する。
   await page.locator('main>header').evaluate(header=>{const actions=document.createElement('div');actions.className='header-actions';actions.dataset.layoutFixture='true';for(const text of ['通知ON','ログアウト']){const button=document.createElement('button');button.className='ghost';button.textContent=text;actions.append(button);}header.append(actions);});
   for(const width of [320,390,1280]){
@@ -166,14 +166,14 @@ try{
   console.log('Signed-in header layout passed at 320/390/1280px with synthetic controls.');
   const luminance=rgb=>rgb.map(value=>value/255).map(value=>value<=.04045?value/12.92:((value+.055)/1.055)**2.4).reduce((sum,value,index)=>sum+value*[.2126,.7152,.0722][index],0);
   const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
-  for(const control of [page.getByRole('button',{name:'案件を確認',exact:true}),page.getByRole('navigation',{name:'管理業務'}).getByRole('button',{name:'概要',exact:true})]){
-   const colors=await control.evaluate(node=>{const style=getComputedStyle(node);return{ink:style.color,background:style.backgroundImage};});
+  for(const control of [page.getByRole('button',{name:/案件と担当を見る/}),page.getByRole('navigation',{name:'管理業務'}).getByRole('button',{name:'ホーム',exact:true})]){
+   const colors=await control.evaluate(node=>{const style=getComputedStyle(node);return{ink:style.color,background:style.backgroundImage==="none"?style.backgroundColor:style.backgroundImage};});
    const ink=colors.ink.match(/[\d.]+/g).slice(0,3).map(Number),stops=[...colors.background.matchAll(/rgba?\(([^)]+)\)/g)].map(match=>match[1].split(',').slice(0,3).map(Number));
-   assert.ok(stops.length>=2);for(const stop of stops)assert.ok(contrast(ink,stop)>=4.5,`Action text contrast below 4.5: ${contrast(ink,stop)}`);
+   assert.ok(stops.length>=(colors.background.startsWith("rgb")?1:2));for(const stop of stops)assert.ok(contrast(ink,stop)>=4.5,`Action text contrast below 4.5: ${contrast(ink,stop)}`);
   }
   const nav=page.getByRole('navigation',{name:'管理業務'});
   const sub=async label=>{if(await page.locator('.mobile-view-select').isVisible())await page.getByLabel('表示する画面',{exact:true}).selectOption({label});else await page.locator('.workspace-subnav').getByRole('button',{name:label,exact:true}).click();};
-  const expected={'概要':'今すぐ確認','案件':'案件一覧','報告書・再提出':'案件の資料・再提出','スタッフ':'スタッフ一覧','通知・運用':'管理者プッシュ通知'};
+  const expected={'ホーム':'確認が必要なこと','案件':'案件一覧','提出物':'提出先の案件','スタッフ':'スタッフ一覧','設定':'管理者プッシュ通知'};
   for(const width of [390,1280]){
    await page.setViewportSize({width,height:900});
    for(const [label,heading] of Object.entries(expected)){
@@ -186,7 +186,7 @@ try{
     if(output)await page.screenshot({path:resolve(output,`admin-${label}-${width}.png`)});
    }
   }
-  await nav.getByRole('button',{name:'概要',exact:true}).click();
+  await nav.getByRole('button',{name:'ホーム',exact:true}).click();
   await sub('月次集計');
   const analytics=page.locator('.analytics-panel'),month=analytics.getByLabel('集計する年月');
   await analytics.getByText('集計対象：2026-07',{exact:true}).waitFor();
@@ -197,7 +197,7 @@ try{
   await month.fill('2026-07');await analytics.getByText('集計対象：2026-07',{exact:true}).waitFor();
   assert.equal(await analytics.locator('.analytics-counts article').first().locator('strong').textContent(),'4件');
   assert.equal(await analytics.locator('.finance-cards article').first().locator('strong').textContent(),'64,500円');
-  await nav.getByRole('button',{name:'通知・運用',exact:true}).click();
+  await nav.getByRole('button',{name:'設定',exact:true}).click();
   const pushPanel=page.locator('.push-panel').filter({has:page.getByRole('heading',{name:'管理者プッシュ通知',exact:true})});
   await pushPanel.getByRole('button',{name:'通知を有効にする',exact:true}).focus();await page.keyboard.press('Enter');
   await pushPanel.getByText('通知ON',{exact:true}).waitFor();
@@ -209,14 +209,14 @@ try{
   await sub('公開・停止設定');
   await consoleLoaded;
   assert.ok([...scripts].some(path=>path.includes('ProductionAcceptanceRollbackConsole')),'Operational console must become available on demand');
-  await nav.getByRole('button',{name:'概要',exact:true}).click();
-  await sub('シフト表への反映');
+  await nav.getByRole('button',{name:'ホーム',exact:true}).click();
+  await sub('名前の記入・案内文');
   const issuePanel=page.locator('.issue-panel');
   await issuePanel.getByRole('heading',{name:'シフト表の反映確認',exact:true}).waitFor();
   await issuePanel.getByRole('button',{name:'再読込',exact:true}).click();
   await issuePanel.locator('article').nth(1).waitFor();
   assert.equal(await issuePanel.locator('article').count(),3);
-  const transferCard=issuePanel.locator('article').filter({hasText:'新規手配・ネームアップ後の移行選択待ち'});
+  const transferCard=issuePanel.locator('article').filter({hasText:'取引先への連絡後に、月別転記を選んでください'});
   const transferButton=transferCard.getByRole('button',{name:'この案件を選択してシフト表へ移行',exact:true});
   assert.equal(await transferCard.count(),1);
   assert.equal(await transferCard.getByRole('button',{name:'確認メモを記録',exact:true}).count(),0);
@@ -266,7 +266,7 @@ try{
   await page.getByLabel('案件の絞り込み',{exact:true}).selectOption('precontact');
   assert.equal(await list.locator('tbody tr').count(),0);
   assert.match(await list.getByRole('status').innerText(),/該当する案件はありません/);
-  await list.getByRole('button',{name:'条件をクリア',exact:true}).click();
+  await list.getByRole('button',{name:'すべての条件を外す',exact:true}).click();
   assert.equal(await list.locator('tbody tr').count(),3,'normal cases exclude the cancelled demo job');
   assert.ok(!(await list.locator('tbody').innerText()).includes('イオン幕張'));
   await page.getByLabel('案件の絞り込み',{exact:true}).selectOption('cancelled');
@@ -274,24 +274,24 @@ try{
   assert.ok((await list.locator('tbody').innerText()).includes('イオン幕張'),'cancelled row remains in explicit admin history');
   await page.getByLabel('案件の絞り込み',{exact:true}).selectOption('monthly-transferred');
   assert.equal(await list.locator('tbody tr').count(),0,'ordinary monthly demo jobs do not become verified CaseList history');
-  await list.getByRole('button',{name:'条件をクリア',exact:true}).click();
+  await list.getByRole('button',{name:'すべての条件を外す',exact:true}).click();
   await page.getByLabel('案件の絞り込み',{exact:true}).selectOption('precontact');
   assert.equal(await list.locator('tbody tr').count(),2);
   await nav.getByRole('button',{name:'スタッフ',exact:true}).click();
   await nav.getByRole('button',{name:'案件',exact:true}).click();
   assert.equal(await page.getByLabel('案件の絞り込み',{exact:true}).inputValue(),'precontact');
-  await list.getByRole('button',{name:'条件をクリア',exact:true}).click();
+  await list.getByRole('button',{name:'すべての条件を外す',exact:true}).click();
   await page.getByLabel('案件の絞り込み',{exact:true}).selectOption('report-completed');
   assert.equal(await list.locator('tbody tr').count(),1);
   assert.match(await list.locator('tbody').innerText(),/完了記録あり/);
   await page.getByLabel('案件の絞り込み',{exact:true}).selectOption('report-unconfirmed');
   assert.equal(await list.locator('tbody tr').count(),2);
   assert.match(await list.locator('tbody').innerText(),/完了未確認/);
-  await list.getByRole('button',{name:'条件をクリア',exact:true}).click();
+  await list.getByRole('button',{name:'すべての条件を外す',exact:true}).click();
   await search.fill('ａさん ２０２６-０７');
   assert.equal(await list.locator('tbody tr').count(),1,'normal name/date search excludes cancelled Aさん job');
   assert.equal(await list.getByRole('button',{name:'次の50件',exact:true}).isDisabled(),true);
-  await list.getByRole('button',{name:'条件をクリア',exact:true}).click();
+  await list.getByRole('button',{name:'すべての条件を外す',exact:true}).click();
   await search.fill('船橋');
   if(output)await list.screenshot({path:resolve(output,'admin-job-review-list.png')});
   await list.getByRole('button',{name:'報告書を確認',exact:true}).click();
@@ -301,14 +301,14 @@ try{
   await list.locator('summary').filter({hasText:'その他の操作'}).click();
   await page.getByRole('button',{name:'経費',exact:true}).click();
   await page.getByRole('heading',{name:'報告書確認・経費入力',exact:true}).waitFor();
-  assert.equal(await nav.getByRole('button',{name:'報告書・再提出',exact:true}).getAttribute('aria-pressed'),'true');
+  assert.equal(await nav.getByRole('button',{name:'提出物',exact:true}).getAttribute('aria-pressed'),'true');
   const expense=page.locator('.expense-panel');
   assert.equal(await expense.getByRole('button',{name:'一時保存',exact:true}).isEnabled(),true);
   assert.equal(await expense.getByLabel('交通費',{exact:true}).getAttribute('inputmode'),'decimal');
   await expense.getByLabel('交通費',{exact:true}).fill('250.5');
   await expense.locator('textarea').fill('合成の確認メモ');
   const reviewPanel=page.locator('[aria-labelledby="submission-materials-heading"]');
-  await sub('資料・報告書・再提出');
+  await sub('提出物を確認・再提出を依頼');
   await page.getByLabel('資料・再提出の対象案件',{exact:true}).selectOption('1');
   await reviewPanel.locator('textarea').fill('保持する再提出メモ');
   await sub('経費確認');
@@ -320,7 +320,7 @@ try{
   page.once('dialog',dialog=>dialog.accept());
   await reportLink.focus();await page.keyboard.press('Enter');
   assert.equal(await page.locator('[aria-label="資料・再提出の対象案件"]').inputValue(),'2');
-  assert.equal(await reviewPanel.locator('.resubmit-options select').inputValue(),'report');
+  assert.equal(await reviewPanel.getByRole('button',{name:'報告書',exact:true}).getAttribute('aria-pressed'),'true');
   assert.equal(await reviewPanel.locator('textarea').inputValue(),'');
   assert.equal(await page.locator('[aria-labelledby="submission-materials-heading"]').evaluate(el=>el===document.activeElement),true);
   assert.equal(await expense.locator('input').first().inputValue(),'250.5');
@@ -348,12 +348,12 @@ try{
   await expense.getByRole('button',{name:'読込',exact:true}).click();
   assert.equal(await expense.getByLabel('交通費',{exact:true}).isEnabled(),true);
   if(output)await expense.screenshot({path:resolve(output,'admin-expense-recovery.png')});
-  await sub('資料・報告書・再提出');
+  await sub('提出物を確認・再提出を依頼');
   const materials=page.locator('[aria-labelledby="submission-materials-heading"]');
   assert.match(await materials.getByLabel('提出ごとの処理状態').innerText(),/処理完了/);
   await materials.getByRole('button',{name:'再送対象に選ぶ',exact:true}).first().click();
   assert.equal(await materials.locator('.selected-file-note').count(),1);
-  await materials.locator('.resubmit-options select').selectOption('sales_floor');
+  await materials.getByRole('button',{name:'売場写真',exact:true}).click();
   // 種別変更で履歴を再取得するため、有効化まで待ってから操作可能状態を確認する。
   await materials.getByRole('button',{name:'案件全体へ再提出を依頼する',exact:true}).and(materials.locator('button:enabled')).waitFor({timeout:10000});
   assert.equal(await materials.locator('.selected-file-note').count(),0);

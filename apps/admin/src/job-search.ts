@@ -60,7 +60,11 @@ export function jobReadinessLabel(job:SearchableJob):string{
 export const ADMIN_JOB_PAGE_SIZE=50;
 const normalize=(value:string)=>value.normalize("NFKC").toLocaleLowerCase("ja-JP");
 export function buildJobSearchIndex<T extends SearchableJob>(jobs:T[]){
-  return jobs.map(job=>({job,text:normalize([job.workDate,job.dateKey,job.assignedStaffName,job.storeName,job.makerName,job.clientName].filter(Boolean).join(" "))}));
+  return jobs.map(job=>{
+    const date=String(job.dateKey||job.workDate||"").match(/^\d{4}[-/](\d{1,2})[-/](\d{1,2})/);
+    const short=date?[Number(date[1])+"/"+Number(date[2]),date[1]+"/"+date[2],Number(date[1])+"月"+Number(date[2])+"日"]:[];
+    return {job,text:normalize([job.workDate,job.dateKey,...short,job.assignedStaffName,job.storeName,job.makerName,job.clientName].filter(Boolean).join(" "))};
+  });
 }
 export function filterJobSearchIndex<T extends SearchableJob>(index:ReturnType<typeof buildJobSearchIndex<T>>,query:string,filter:JobListFilter){
   const terms=normalize(query).trim().split(/\s+/u).filter(Boolean);

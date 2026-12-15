@@ -1,3 +1,4 @@
+import {userMessage} from "../../user-message";
 import { useEffect, useRef, useState } from "react";
 import { mailTargetPreview, type MailApi, type MailCandidate, type MailTargetPreview } from "./case-mail-review";
 
@@ -14,7 +15,7 @@ export default function CaseMailTargetBinding({receiptId,candidate,api,onBusy,on
     working.current=true;setBusy(true);onBusy(true);setPreview(null);setChecked(false);setHoldChecked(false);setMessage("");
     const version=++ticket.current,request={receiptId,candidateId:candidate.candidateId,jobId};
     try{const value=mailTargetPreview(await api.previewTarget(request),request);if(current(version)){setPreview(value);setUncertain(false);}}
-    catch(error){if(current(version))setMessage(error instanceof Error?error.message:"対応先を確認できません。");}
+    catch(error){if(current(version))setMessage(userMessage(error,"対応先を確認できません。"));}
     finally{working.current=false;if(current(version)){setBusy(false);onBusy(false);}}
   }
   async function confirm() {
@@ -25,7 +26,7 @@ export default function CaseMailTargetBinding({receiptId,candidate,api,onBusy,on
       if(!current(version))return;
       if(result?.ok!==true||result.saved!==true||result.jobId!==preview.jobId)throw Error("保存結果を確認できません。");
       setMessage("対応記録を保存しました。対応先を再確認して保存結果を読み直してください。案件内容・取消・募集は変更していません。");
-    }catch(error){if(current(version))setMessage((error instanceof Error?error.message:"保存結果を確認できません。")+" 対応先を再確認してください。");}
+    }catch(error){if(current(version))setMessage((userMessage(error,"保存結果を確認できません。"))+" 対応先を再確認してください。");}
     finally{working.current=false;if(current(version)){setUncertain(true);setChecked(false);setBusy(false);onBusy(false);}}
   }
   async function hold() {
@@ -36,7 +37,7 @@ export default function CaseMailTargetBinding({receiptId,candidate,api,onBusy,on
       if(!current(version))return;
       if(result?.ok!==true||result.held!==true||result.jobId!==preview.jobId)throw Error("保留結果を確認できません。");
       setMessage("変更・取消依頼を保留として記録し、募集を停止しました。対応先を再確認してください。");
-    }catch(error){if(current(version))setMessage((error instanceof Error?error.message:"保留結果を確認できません。")+" 対応先を再確認してください。");}
+    }catch(error){if(current(version))setMessage((userMessage(error,"保留結果を確認できません。"))+" 対応先を再確認してください。");}
     finally{working.current=false;if(current(version)){setUncertain(true);setHoldChecked(false);setBusy(false);onBusy(false);}}
   }
 
@@ -49,7 +50,7 @@ export default function CaseMailTargetBinding({receiptId,candidate,api,onBusy,on
       if(!current(version))return;
       if(result?.ok!==true||result.resolved!==true||result.jobId!==preview.jobId)throw Error("解除結果を確認できません。");
       setMessage("このメールの保留を解除しました。募集は停止したままです。対応先を再確認してください。");
-    }catch(error){if(current(version))setMessage((error instanceof Error?error.message:"解除結果を確認できません。")+" 対応先を再確認してください。");}
+    }catch(error){if(current(version))setMessage((userMessage(error,"解除結果を確認できません。"))+" 対応先を再確認してください。");}
     finally{working.current=false;if(current(version)){setUncertain(true);setChecked(false);setBusy(false);onBusy(false);}}
   }
   async function openJob(action:"edit"|"cancel") {
@@ -62,7 +63,7 @@ export default function CaseMailTargetBinding({receiptId,candidate,api,onBusy,on
       setPreview(value);
       if(value.state!=="confirmed"&&value.state!=="held") {setMessage(value.issue||"対応記録が現在の案件と一致しません。");return;}
       onReviewJob(jobId,action);
-    } catch(error) {if(current(version))setMessage(error instanceof Error?error.message:"現在の対応状態を確認できません。");}
+    } catch(error) {if(current(version))setMessage(userMessage(error,"現在の対応状態を確認できません。"));}
     finally {working.current=false;if(current(version)){setBusy(false);onBusy(false);}}
   }
   return <section aria-label="対象案件の対応確定">

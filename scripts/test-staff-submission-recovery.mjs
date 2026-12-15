@@ -593,7 +593,7 @@ console.log('Calendar validity: six real dates and fifteen invalid dates/types; 
  const start=app.indexOf('  async function pollSubmissionProcessing('),end=app.indexOf('  async function uploadSubmission()',start);const code=ts.transpileModule(app.slice(start,end),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
  for(const errorMessage of [null,'','  ','転送先を確認してください']){
   const messages=[],effects=[];const ctx={...uploadBoundary,functions:{},authLoadVersionRef:{current:1},submissionContextVersionRef:{current:1},submissionProcessingVersionRef:{current:0},setProcessingSubmission:v=>effects.push(v),httpsCallable:()=>async()=>({data:{status:'error',completedFiles:0,totalFiles:1,errorMessage}}),showSubmissionMessage:m=>messages.push(m),Date:{now:()=>0}};
-  runInNewContext(code,ctx);await ctx.pollSubmissionProcessing('job','submission','report','');assert.equal(messages.length,1);assert.match(messages[0],/エラーが発生/);assert.match(messages[0],/「提出情報を再読み込み」/);if(errorMessage?.trim())assert.ok(messages[0].includes(errorMessage));assert.deepEqual(effects,[true,false]);
+  runInNewContext(code,ctx);await ctx.pollSubmissionProcessing('job','submission','report','');assert.equal(messages.length,1);assert.match(messages[0],/保存できなかったファイルがあります。もう一度送らず/);assert.match(messages[0],/「提出情報を再読み込み」/);if(errorMessage?.trim())assert.ok(!messages[0].includes(errorMessage),'内部メッセージを利用者に表示しない');assert.deepEqual(effects,[true,false]);
  }
  const messages=[];const ctx={...uploadBoundary,functions:null,showSubmissionMessage:m=>messages.push(m)};runInNewContext(code,ctx);await ctx.pollSubmissionProcessing('job','submission','report','');assert.match(messages[0],/接続準備を確認できません/);assert.match(messages[0],/「提出情報を再読み込み」/);
  console.log('Processing recovery guidance passed: missing service and 4 error-detail values keep actionable guidance; error unlocks controls.');
@@ -605,7 +605,7 @@ console.log('Calendar validity: six real dates and fifteen invalid dates/types; 
   const messages=[],effects=[];let finish,reads=0;const ctx={...uploadBoundary,functions:{},authLoadVersionRef:{current:1},submissionContextVersionRef:{current:1},submissionProcessingVersionRef:{current:0},setProcessingSubmission:v=>effects.push(v),httpsCallable:()=>()=>{reads++;return new Promise(resolve=>finish=resolve);},showSubmissionMessage:m=>messages.push(m),Date:{now:()=>0},sleep:()=>assert.fail('Paused transfer must release controls without polling further')};
   runInNewContext(code,ctx);const pending=ctx.pollSubmissionProcessing('job','submission','report','');if(stale)ctx.authLoadVersionRef.current++;
   finish({data:{status:'paused_global',completedFiles:0,totalFiles:1,errorMessage:null}});await pending;assert.equal(reads,1);
-  if(stale){assert.deepEqual(messages,[]);assert.deepEqual(effects,[true]);}else{assert.equal(messages.length,1);assert.match(messages[0],/一時停止中/);assert.match(messages[0],/再送せず/);assert.match(messages[0],/「提出情報を再読み込み」/);assert.deepEqual(effects,[true,false]);}
+  if(stale){assert.deepEqual(messages,[]);assert.deepEqual(effects,[true]);}else{assert.equal(messages.length,1);assert.match(messages[0],/保存を一時停止しています/);assert.match(messages[0],/再送せず/);assert.match(messages[0],/「提出情報を再読み込み」/);assert.deepEqual(effects,[true,false]);}
  }
  const toneStart=app.indexOf('function messageTone('),toneEnd=app.indexOf(String.fromCharCode(10),toneStart);const ctx={...uploadBoundary,};runInNewContext(ts.transpileModule(app.slice(toneStart,toneEnd),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,ctx);assert.equal(ctx.messageTone('Drive転送は一時停止中です。再送せず、「提出情報を再読み込み」で状態を確認してください。'),'warning');
  console.log('Paused transfer recovery passed: immediate unlock and refresh guidance, stale response isolation and warning tone.');
@@ -767,8 +767,8 @@ if(process.env.LKC_SUBMISSION_POLL_LOAD_EVIDENCE){
  let refreshes=0;
  const report={id:'r',kind:'report',title:'報告書を提出',body:'',priority:'normal'};
  const render=(source,tasks,pending=false)=>{
-  const ctx={React:react,taskDataSource:source,businessDataFallback:null,businessRefreshing:false,taskRefreshPending:pending,homeHeadingRef:{},tasks,visibleTasks:tasks,taskSummary:'未対応',showAllTasks:false,submissionEditPending:false,isPending:()=>false,firebaseConfigured:true,refreshHomeTasks:()=>refreshes++};
-  runInNewContext(code,ctx);
+  const ctx={React:react,submissions:tasks.filter(t=>t.kind==='report'),filteredTasks:tasks,onlySubmissions:false,taskDataSource:source,businessDataFallback:null,businessRefreshing:false,taskRefreshPending:pending,homeHeadingRef:{},tasks,visibleTasks:tasks,taskSummary:'未対応',showAllTasks:false,submissionEditPending:false,isPending:()=>false,firebaseConfigured:true,refreshHomeTasks:()=>refreshes++};
+  runInNewContext(ts.transpileModule(app.slice(app.indexOf('const dueTime='),app.indexOf('function CrewMenuIcon(')),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+code,ctx);
   const nodes=[];
   const walk=node=>{if(Array.isArray(node)){node.forEach(walk);return;}if(node&&typeof node==='object'){nodes.push(node);walk(node.children);}};
   walk(ctx.rendered);
@@ -777,10 +777,10 @@ if(process.env.LKC_SUBMISSION_POLL_LOAD_EVIDENCE){
  const stale=render('stale',[report]);
  assert.match(stale.text,/更新未確認/);assert.doesNotMatch(stale.text,/最新/);
  assert.equal(stale.button(report.title).props.disabled,true);
- const retry=stale.button('対応事項を更新');assert.equal(retry.props.disabled,false);retry.props.onClick();assert.equal(refreshes,1);
+ const retry=stale.button('やることを更新');assert.equal(retry.props.disabled,false);retry.props.onClick();assert.equal(refreshes,1);
  const unconfirmedEmpty=render('stale',[]);assert.match(unconfirmedEmpty.text,/現在の対応事項を確認できません/);assert.doesNotMatch(unconfirmedEmpty.text,/すべて完了/);
  const live=render('live',[]);assert.match(live.text,/今日の対応はすべて完了/);
  const cached=render('cached',[]);assert.match(cached.text,/前回確認時点では/);assert.doesNotMatch(cached.text,/すべて完了/);
- const updating=render('stale',[report],true);assert.match(updating.text,/更新中/);assert.equal(updating.button('対応事項を更新').props.disabled,true);
+ const updating=render('stale',[report],true);assert.match(updating.text,/更新中/);assert.equal(updating.button('やることを更新').props.disabled,true);
  console.log('Home task rendering: verified empty, prior empty and unconfirmed empty distinguished; retry action only reads and stale rows stay inactive.');
 }

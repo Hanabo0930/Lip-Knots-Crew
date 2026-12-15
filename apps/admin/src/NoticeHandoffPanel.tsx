@@ -1,3 +1,4 @@
+import {userMessage} from "../../user-message";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {handoffStatusLabels,handoffContactLabels,handoffContactReasons,noticeHandoffResult,type NoticeHandoffResult} from "./notice-handoff";
 export type NoticeHandoffApi={read:(jobId:string)=>Promise<unknown>};
@@ -13,7 +14,7 @@ export default function NoticeHandoffPanel({companyId,uid,jobId,jobLabel,api,dem
   if(busy.current)return;busy.current=true;const ticket=++version.current;setLoading(true);setResult(null);setError("");setMessage("");
   try{const value=await noticeHandoffResult(await apiRef.current.read(jobId),companyId,jobId);
    if(!isCurrent()||ticket!==version.current)return;focusPending.current=focus?{owner,ticket}:null;setResult(value);
-  }catch(failure){if(isCurrent()&&ticket===version.current)setError(failure instanceof Error?failure.message:"連携データを取得できませんでした。もう一度お試しください。");}
+  }catch(failure){if(isCurrent()&&ticket===version.current)setError(userMessage(failure,"連携データを取得できませんでした。もう一度お試しください。"));}
   finally{if(isCurrent()&&ticket===version.current){busy.current=false;setLoading(false);}}
  }
  useEffect(()=>{mounted.current=true;heading.current?.focus();void read();return()=>{mounted.current=false;version.current++;busy.current=false;};},[owner]);

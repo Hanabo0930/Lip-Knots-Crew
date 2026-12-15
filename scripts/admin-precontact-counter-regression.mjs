@@ -16,6 +16,6 @@ export function verifyAdminPrecontactCounter(source,{buildJobSearchIndex,filterJ
   assert.equal(count(jobs.filter(job=>job.id==='contacted')),0);
   assert.equal(count([{...base,status:'assigned',cancelled:false}]),1);
   const original=JSON.stringify(jobs);count(jobs);assert.equal(JSON.stringify(jobs),original,'Counting must preserve job data');
-  assert.equal((source.match(/\{unresolved\}/g)||[]).length,2,'Both counter displays must use the same derived value');
+  assert.equal((source.match(/\{(?:unresolved|jobDirectoryBusy\?"確認中":unresolved\+"件")\}/g)||[]).length,2,'Both counter displays must use the same derived value');
   return {checks:9,count:1,cloudOperations:false};
 }

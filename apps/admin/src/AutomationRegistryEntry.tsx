@@ -1,3 +1,4 @@
+import {userMessage} from "../../user-message";
 import NoticeHandoffPanel,{type NoticeHandoffApi} from "./NoticeHandoffPanel";
 import {createNoticeHandoffDemo} from "./notice-handoff-demo";
 import NoticeReportsPanel,{type NoticeReportsApi} from "./NoticeReportsPanel";
@@ -66,7 +67,7 @@ export default function AutomationRegistryEntry({jobs,staff,disabled=false,selec
         if(token.claims.role!=="admin"||typeof token.claims.companyId!=="string")throw new Error("管理者の所属を確認できません。");
         const next={companyId:token.claims.companyId,uid:user.uid};
         setScope(current=>current?.companyId===next.companyId&&current.uid===next.uid?current:next);
-      }catch(failure){if(active&&ticket===version){setScope(null);setError(failure instanceof Error?failure.message:"ログイン情報を確認できません。");}}
+      }catch(failure){if(active&&ticket===version){setScope(null);setError(userMessage(failure,"ログイン情報を確認できません。"));}}
     });
     return()=>{active=false;version++;unsubscribe();};
   },[open]);

@@ -219,14 +219,14 @@ assert.match(
 );
 assert.match(
   app,
-  /runWithConcurrency\(uploads,UPLOAD_CONCURRENCY/u,
+  /const parallel=uploads\.some\(\(\{target,file\}\)=>target\.uploadRequired&&file\.size>=10\*1024\*1024\)\?1:UPLOAD_CONCURRENCY;\s*await runWithConcurrency\(uploads,parallel/u,
   "Multiple submission files must upload with bounded concurrency.",
 );
 const uploadStart = app.indexOf("  async function uploadSubmission(){");
 const uploadEnd = app.indexOf("  async function retryDraftCleanup(){", uploadStart);
 assert.ok(uploadStart >= 0 && uploadEnd > uploadStart, "The upload handler must remain inspectable.");
 const uploadHandler = app.slice(uploadStart, uploadEnd);
-const receiptBeforeTransfer = /^\s*const data=await readSubmissionUploadReceipt\(r\.data,request,matchesDisplayed,files\.length,\{companyId,staffId,uid:user\?\.uid\}\);\s*if\(!isCurrentUpload\(\)\)return;\s*const uploads=data\.files\.flatMap\([^\n]*\);[\s\S]*await runWithConcurrency\(uploads,UPLOAD_CONCURRENCY,/mu;
+const receiptBeforeTransfer = /^\s*const data=await readSubmissionUploadReceipt\(r\.data,request,matchesDisplayed,files\.length,\{companyId,staffId,uid:user\?\.uid\}\);\s*if\(!isCurrentUpload\(\)\)return;\s*const uploads=data\.files\.flatMap\([^\n]*\);[\s\S]*await runWithConcurrency\(uploads,parallel,/mu;
 assert.match(uploadHandler, receiptBeforeTransfer, "Await the staff-scoped receipt and recheck the active session before constructing upload targets.");
 const receiptBoundaryMutants = [
   ["const data=await readSubmissionUploadReceipt", "const data=readSubmissionUploadReceipt"],
@@ -506,7 +506,7 @@ assert.match(
 );
 assert.match(
   app,
-  /tasks\.length\?<>\s*<p>\{taskSummary\}<\/p>[\s\S]*className="task-clear" role="status"[\s\S]*新しい対応が届くと、ここに表示されます/u,
+  /tasks\.length\?<>[\s\S]*?<p>\{taskSummary\}<\/p>[\s\S]*className="task-clear" role="status"[\s\S]*新しい対応が届くと、ここに表示されます/u,
   "A completed day must use one compact, non-duplicated status instead of two empty messages.",
 );
 assert.match(
@@ -630,7 +630,7 @@ assert.match(
 
 assert.match(
   app,
-  /async function refreshOpenJobs\(showConfirmation=true,cid=companyId\)\{[\s\S]*if\(isPending\("open-jobs-refresh"\)\)return;[\s\S]*await run\("open-jobs-refresh"[\s\S]*(?:await loadOpenJobs\(cid\)|const pending=loadOpenJobs\(cid\);[\s\S]*?await pending)[\s\S]*const openJobsRefreshing=isPending\("open-jobs-refresh"\);[\s\S]*view==="jobs"&&<section aria-busy=\{applicationPending\|\|openJobsRefreshing\|\|openJobsStatus==="loading"\}/u,
+  /async function refreshOpenJobs\(showConfirmation=true,cid=companyId\)\{[\s\S]*if\(isPending\("open-jobs-refresh"\)\)return;[\s\S]*await run\("open-jobs-refresh"[\s\S]*(?:await loadOpenJobs\(cid\)|const pending=loadOpenJobs\(cid\);[\s\S]*?await pending)[\s\S]*const openJobsRefreshing=isPending\("open-jobs-refresh"\);[\s\S]*view==="jobs"&&<section className="crew-vacancies" aria-busy=\{applicationPending\|\|openJobsRefreshing\|\|openJobsStatus==="loading"\}/u,
   "Open-job refreshes must synchronously reject duplicate taps and expose their loading state to the jobs screen.",
 );
 

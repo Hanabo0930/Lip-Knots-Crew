@@ -154,7 +154,7 @@ for (const kind of ["precontact", "netprint"]) {
   const pending=ctx.openTask({jobId:'target',kind:'netprint'});
   if(change==='navigation'){ctx.navigate('contact');assert.equal(ctx.navigationVersionRef.current,1);assert.equal(ctx.mailPanelVersion.current,1);assert.equal(ctx.mailOpen,false);events.length=0;}if(change==='account')ctx.authLoadVersionRef.current++;
   if(outcome==='failure')finish.reject(Error('offline'));else finish.resolve(outcome==='missing'?null:{id:'target'});await pending;
-  if(change!=='none')assert.deepEqual(events,[]);else if(outcome==='success')assert.deepEqual(events,[['selected','target'],['view','shifts']]);else{assert.equal(events[0][0],'message');assert.match(events[0][1],outcome==='failure'?/再試行/:/確定シフト/);}
+  if(change!=='none')assert.deepEqual(events,[]);else if(outcome==='success')assert.deepEqual(events,[['selected','target'],['view','shifts']]);else{assert.equal(events[0][0],'message');assert.match(events[0][1],outcome==='failure'?/読み込めませんでした。「今日やること」からもう一度選んでください/:/確定シフト/);}
  }
  console.log('Task navigation passed: current success/missing/failure handled; late results cannot navigate or show errors after navigation/account changes.');
 }
@@ -222,9 +222,9 @@ assert.match(markup,/<button[^>]*>画像を再読み込み<\/button>/u,"A missin
 
 const historyModule={exports:{},require:name=>name==='./SubmissionPreviewImage'?moduleScope.exports:createRequire(import.meta.url)(name)};
 runInNewContext(ts.transpileModule(readFileSync('apps/staff/src/SubmissionHistoryFiles.tsx','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText,historyModule);
-for(const [status,label] of [['waiting_upload','アップロード待ち'],['processing','Drive転送中'],['paused_global','転送一時停止'],['error','転送エラー'],['security_error','状態の確認が必要です'],['unknown','状態の確認が必要です'],['completed','Drive保存済み']]){
+for(const [status,label] of [['waiting_upload','スマホからの送信待ち'],['processing','保存中です（再送は不要です）'],['paused_global','保存を一時停止しています'],['error','保存できませんでした'],['security_error','状態の確認が必要です'],['unknown','状態の確認が必要です'],['completed','Drive保存済み']]){
  const output=renderToStaticMarkup(createElement(historyModule.exports.default,{files:[{...previewFile,originalName:'synthetic.png',driveName:'',contentType:'image/png',previewUrl:null,status,purpose:'replacement'}],onRefreshPreview:async()=>null}));
- assert.ok(output.includes(label));assert.ok(output.includes('再送・'));assert.ok(!output.includes('提出済み'));
+ assert.ok(output.includes(label));assert.ok(output.includes('差し替え・'));assert.ok(!output.includes('提出済み'));
  assert.equal(output.includes('画像を表示'),status==='completed');assert.doesNotMatch(output,/プレビューを取得できません/);assert.equal(output.includes('管理者へ連絡'),status!=='completed');
 }
 const demandPdf=renderToStaticMarkup(createElement(historyModule.exports.default,{files:[{...previewFile,contentType:"application/pdf",previewUrl:null,status:"completed",purpose:"initial"}],onRefreshPreview:async()=>{throw Error("Preview must be explicitly requested");}}));
@@ -401,7 +401,8 @@ assert.ok(taskListStart>=0&&taskListEnd>taskListStart);
 const taskListJsx=app.slice(taskListStart,taskListEnd);
 const taskFixtureCode=ts.transpileModule(`
 import React from 'react';import {createRoot} from 'react-dom/client';import '/src/styles.css';
-function Fixture(){const [showAllTasks,setShowAllTasks]=React.useState(false);const tasks=Array.from({length:7},(_,index)=>({id:String(index),title:'対応事項'+(index+1),body:'確認用の内容',priority:index===0?'overdue':index===1?'urgent':'normal'}));const visibleTasks=showAllTasks?tasks:tasks.slice(0,5);const submissionEditPending=false,taskDataSource='live',taskRefreshPending=false,isPending=()=>false,openTask=task=>{window.openedTask=task.id};return (<main>${taskListJsx}</main>);}
+${section(app,"const dueTime=","function CrewMenuIcon(")}
+function Fixture(){const [showAllTasks,setShowAllTasks]=React.useState(false);const tasks=Array.from({length:7},(_,index)=>({id:String(index),title:'対応事項'+(index+1),body:'確認用の内容',priority:index===0?'overdue':index===1?'urgent':'normal'}));const filteredTasks=tasks;const visibleTasks=showAllTasks?tasks:tasks.slice(0,5);const submissionEditPending=false,taskDataSource='live',taskRefreshPending=false,isPending=()=>false,openTask=task=>{window.openedTask=task.id};return (<main>${taskListJsx}</main>);}
 createRoot(document.getElementById('root')).render(<Fixture/>);
 `,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.React}}).outputText;
 const taskFixture=`<!doctype html><html><body><div id="root"></div><script type="module">${taskFixtureCode}</script></body></html>`;
@@ -517,7 +518,7 @@ try {
   for(const width of [320,390,1280]){
     await page.setViewportSize({width,height:844});const toggle=page.locator('.task-list-toggle');
     assert.equal(await page.locator('.task-card').count(),5);assert.equal(await toggle.getAttribute('aria-controls'),'home-task-list');
-    assert.match(await page.locator('.task-card').nth(0).innerText(),/期限超過/);assert.match(await page.locator('.task-card').nth(1).innerText(),/優先対応/);assert.doesNotMatch(await page.locator('.task-card').nth(2).innerText(),/期限超過|優先対応/);
+    assert.match(await page.locator('.task-card').nth(0).innerText(),/期限を過ぎています/);assert.match(await page.locator('.task-card').nth(1).innerText(),/優先/);assert.doesNotMatch(await page.locator('.task-card').nth(2).innerText(),/期限を過ぎています|優先/);
     await toggle.focus();await page.keyboard.press('Enter');assert.equal(await page.locator('.task-card').count(),7);assert.equal(await toggle.getAttribute('aria-expanded'),'true');assert.equal(await toggle.evaluate(node=>node===document.activeElement),true);
     await page.getByRole('button',{name:/対応事項7/}).focus();await page.keyboard.press('Enter');assert.equal(await page.evaluate(()=>window.openedTask),'6');
     await toggle.focus();await page.keyboard.press('Space');assert.equal(await page.locator('.task-card').count(),5);assert.equal(await toggle.getAttribute('aria-expanded'),'false');assert.equal(await toggle.evaluate(node=>node===document.activeElement),true);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
@@ -891,8 +892,8 @@ try {
   // The ordinary demo remains usable at phone and desktop widths.
   await page.goto(`http://127.0.0.1:${port}/`);
   await page.getByRole("button",{name:"シフトを開く",exact:true}).waitFor();
-  assert.deepEqual(await page.getByRole("heading",{level:2}).allTextContents(),["今日やること","次回シフト","プッシュ通知"]);
-  for(const [nav,heading] of [['連絡','連絡先'],['案件','募集中の案件'],['ホーム','今日やること']]){
+  assert.deepEqual(await page.getByRole("heading",{level:2}).allTextContents(),["今日やること","次回シフト","スマホへの通知"]);
+  for(const [nav,heading] of [['連絡','連絡先'],['仕事を探す','募集中の案件'],['ホーム','今日やること']]){
     await page.locator('.bottom-nav').getByRole('button',{name:new RegExp(nav)}).click();
     assert.equal(await page.getByRole('heading',{name:heading,exact:true}).evaluate(node=>document.activeElement===node),true,'Navigation focuses '+heading);
   }
@@ -907,8 +908,8 @@ try {
     await page.getByRole("button",{name:"シフトを開く",exact:true}).click();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,`Shifts overflow at ${width}px`);
     if(output)await page.screenshot({path:resolve(output,`staff-shifts-${width}.png`),fullPage:true});
-    await page.getByRole("button",{name:"🖼️ 売場画像を提出",exact:true}).click();
-    await page.getByRole("heading",{name:"売場画像を提出",exact:true}).waitFor();
+    await page.getByRole("button",{name:"🖼️ 売場写真を提出",exact:true}).click();
+    await page.getByRole("heading",{name:"売場写真を提出",exact:true}).waitFor();
     assert.equal(await page.getByRole('region',{name:'提出画面',exact:true}).evaluate(node=>document.activeElement===node),true,'Selected shift submission focuses its panel.');
     await page.getByRole("article",{name:/^提出履歴 1件目:/}).getByRole("button",{name:"画像を表示",exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,`Submission overflows at ${width}px`);
@@ -918,7 +919,7 @@ try {
   assert.deepEqual(errors,[]);
   if(output){
     await page.setViewportSize({width:390,height:844});
-    for(const [label,file] of [['案件','staff-jobs-390.png'],['連絡','staff-contact-390.png']]){
+    for(const [label,file] of [['仕事を探す','staff-jobs-390.png'],['連絡','staff-contact-390.png']]){
       await page.locator('.bottom-nav').getByRole('button',{name:new RegExp(label)}).click();
       await page.screenshot({path:resolve(output,file),fullPage:true});
     }
@@ -946,16 +947,16 @@ try {
   await page.addStyleTag({content:':root { font-size:16px; }'});
   await page.locator('.bottom-nav').getByRole('button',{name:'ホーム'}).click();
   const longTask=page.locator('.task-card').first();
-  const taskOriginal=await longTask.evaluate(node=>[node.querySelector('strong').textContent,node.querySelector('span').textContent]);
-  await longTask.evaluate(node=>{node.querySelector('strong').textContent='長い店舗名と対応事項'.repeat(35);node.querySelector('span').textContent='long-task-details-without-spaces-'.repeat(35);});
+  const taskOriginal=await longTask.evaluate(node=>[node.querySelector('strong').textContent,node.querySelector('strong + span').textContent]);
+  await longTask.evaluate(node=>{node.querySelector('strong').textContent='長い店舗名と対応事項'.repeat(35);node.querySelector('strong + span').textContent='long-task-details-without-spaces-'.repeat(35);});
   for(const width of [320,390,1280]){
     await page.setViewportSize({width,height:844});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     assert.equal(await longTask.evaluate(node=>Array.from(node.children).every(child=>child.scrollWidth<=child.clientWidth+1)),true);
   }
-  await longTask.evaluate((node,values)=>{node.querySelector('strong').textContent=values[0];node.querySelector('span').textContent=values[1];},taskOriginal);
+  await longTask.evaluate((node,values)=>{node.querySelector('strong').textContent=values[0];node.querySelector('strong + span').textContent=values[1];},taskOriginal);
   console.log('Home task cards: long Japanese titles and unbroken details fit 3 viewport widths.');
-  await page.getByRole('button',{name:/報告書を再送してください/}).click();
+  await page.getByRole('button',{name:/報告書を出し直す/}).click();
   for(const width of [320,390,1280]){
     await page.setViewportSize({width,height:844});
     const refreshInformation=page.getByRole('button',{name:'提出情報を再読み込み',exact:true});
@@ -1083,7 +1084,7 @@ try {
   await page.getByText('コピーできませんでした。「連絡先を選択してコピー」を開き、必要な連絡先を選択してコピーしてください。',{exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'メールアドレスをコピー',exact:true}).isEnabled(),true);
   console.log('Contact copy passed: synthetic clipboard, email/phone, 3 widths, keyboard and denied-copy recovery; no message or call sent.');
-  await page.locator('.bottom-nav').getByRole('button',{name:/案件/}).click();
+  await page.locator('.bottom-nav').getByRole('button',{name:/仕事を探す/}).click();
   for(const width of [320,390,1280]){
     await page.setViewportSize({width,height:844});
     await page.getByRole('heading',{name:'募集中の案件',exact:true}).waitFor();
@@ -1095,7 +1096,7 @@ try {
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   }
   console.log('Open jobs manual refresh: populated demo list, keyboard and 320/390/1280px passed.');
-  const applicationAccepted=page.getByText('デモ：応募を受け付けました。勤務枠の確認が済むと、カレンダーに予定が表示されます。',{exact:true});
+  const applicationAccepted=page.getByText('デモ：応募を受け付けました。まだ確定前です。確定すると「シフト」のカレンダーに表示されます。',{exact:true});
   const offer=page.getByRole('article',{name:/デモ募集店舗の募集案件/});
   for(const width of [320,390,1280]){
     await page.setViewportSize({width,height:844});const toggle=offer.getByRole('button',{name:'詳細を見る',exact:true});
@@ -1233,8 +1234,8 @@ try {
   assert.equal(await page.evaluate(()=>{const event=new Event('beforeunload',{cancelable:true});window.dispatchEvent(event);return event.defaultPrevented;}),false);
   for(const width of [320,390,1280]){await page.setViewportSize({width,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);}
   await page.locator('.bottom-nav').getByRole('button',{name:/ホーム/}).click();
-  assert.equal(await page.getByText('事前連絡を送ってください',{exact:true}).count(),0);
-  await page.locator('.bottom-nav').getByRole('button',{name:/案件/}).click();
+  assert.equal(await page.getByText('事前連絡をする',{exact:true}).count(),0);
+  await page.locator('.bottom-nav').getByRole('button',{name:/仕事を探す/}).click();
   await page.getByRole('button',{name:'この案件に応募する',exact:true}).click();
   await page.getByRole('button',{name:'応募したシフトを確認',exact:true}).click();
   await page.getByRole('region',{name:'確認待ちの手配',exact:true}).waitFor();
@@ -1294,7 +1295,7 @@ try {
   assert.equal(await page.locator('.shift-card-button.selected .prep-chip').innerText(),'発送準備中 / 印刷済み 1/1件');
   assert.equal(await page.getByRole('button',{name:'印刷済み',exact:true}).isDisabled(),true);
   await page.locator('.bottom-nav').getByRole('button',{name:/ホーム/}).click();
-  assert.equal(await page.getByText('ネットプリントを印刷してください',{exact:true}).count(),0);
+  assert.equal(await page.getByText('印刷する資料を確認',{exact:true}).count(),0);
   await page.locator('.bottom-nav').getByRole('button',{name:/シフト/}).click();
   await page.getByRole('button',{name:/デモ募集店舗 .*のシフトを確認/}).click();
   await page.getByRole('button',{name:/イオン船橋店 .*のシフトを確認/}).click();

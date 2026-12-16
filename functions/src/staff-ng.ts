@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 type Data=Record<string,any>;
-export type StaffNgObservation={state:'OBSERVED'|'UNVERIFIED';keywords:string[];cellHash:string};
+export type StaffNgObservation={sheetName:string;state:'OBSERVED'|'UNVERIFIED';keywords:string[];cellHash:string};
 export type StaffNgCompanies={schema:'LK_STAFF_NG_V1';companyId:string;staffId:string;authority:'MASTER_K';state:'OBSERVED'|'UNVERIFIED'|'CONFLICT';keywords:string[];sourceHash:string;revision:string};
-const HEX=/^[a-f0-9]{64}$/,MASTER='マスターデータ';
+const HEX=/^[a-f0-9]{64}$/;
+const staffSheets=new Set(['マスターデータ','東北']);
 function canonical(x:any):string{if(x===null||['string','boolean','number'].includes(typeof x))return JSON.stringify(x);if(Array.isArray(x))return '['+x.map(canonical).join(',')+']';return '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}';}
 const hash=(x:unknown)=>createHash('sha256').update(canonical(x)).digest('hex');
 function need(ok:unknown,code:string):asserts ok{if(!ok)throw Object.assign(Error(code),{code});}
@@ -10,19 +11,22 @@ function need(ok:unknown,code:string):asserts ok{if(!ok)throw Object.assign(Erro
 // case-folding, fullwidth conversion, or free-text inference is performed.
 export function splitNgCompanies(value:string):string[]{return [...new Set(value.split(/[ \u3000、,\/\r\n\t]+/u).map(s=>s.trim()).filter(Boolean))].sort();}
 export function observeStaffNgCell(sheetName:string,header:unknown[],row:unknown[],rangeEndIndex:number):StaffNgObservation{
- const raw=row[10],present=sheetName===MASTER&&rangeEndIndex>=10&&typeof header[10]==='string'&&header[10].trim()==='NG会社';
+ const raw=row[10],present=staffSheets.has(sheetName)&&rangeEndIndex>=10&&typeof header[10]==='string'&&header[10].trim()==='NG会社';
  const text=raw==null?'':typeof raw==='string'?raw:null;
  const valid=present&&text!==null&&!/^#(?:N\/A|REF!|VALUE!|DIV\/0!|NAME\?|NUM!|NULL!|ERROR!)$/u.test(text.trim());
- return {state:valid?'OBSERVED':'UNVERIFIED',keywords:valid?splitNgCompanies(text!):[],cellHash:hash([present,text])};
+ return {sheetName,state:valid?'OBSERVED':'UNVERIFIED',keywords:valid?splitNgCompanies(text!):[],cellHash:hash([present,text])};
 }
 function body(ng:Omit<StaffNgCompanies,'revision'>){return [ng.schema,ng.companyId,ng.staffId,ng.authority,ng.state,ng.keywords,ng.sourceHash];}
 export function mergeStaffNg(rows:Array<{sourceRef:{spreadsheetId:string;sheetName:string};ngCompanyObservation?:StaffNgObservation}>,companyId:string,staffId:string):StaffNgCompanies{
- const masters=rows.filter(r=>r.sourceRef.sheetName===MASTER),known=masters.length>0&&masters.every(r=>r.ngCompanyObservation?.state==='OBSERVED');
+ // 通常の名簿取込では両方の現役タブを対象にし、別タブの読取結果の流用を防ぐ。
+ const masters=rows.filter(r=>staffSheets.has(r.sourceRef.sheetName));
+ const known=masters.length>0&&masters.every(r=>
+   r.ngCompanyObservation?.state==='OBSERVED'&&r.ngCompanyObservation.sheetName===r.sourceRef.sheetName);
  const sets=masters.map(r=>JSON.stringify(r.ngCompanyObservation?.keywords??[]));
  const state=!known?'UNVERIFIED':new Set(sets).size!==1?'CONFLICT':'OBSERVED';
  const keywords=state==='OBSERVED'?masters[0]!.ngCompanyObservation!.keywords:[];
  // Row hints do not change eligibility when the same staff master is sorted.
- const sourceHash=hash(masters.map(r=>[r.sourceRef.spreadsheetId,MASTER,'K',r.ngCompanyObservation?.cellHash??null]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
+ const sourceHash=hash(masters.map(r=>[r.sourceRef.spreadsheetId,r.sourceRef.sheetName,'K',r.ngCompanyObservation?.cellHash??null]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
  const value:Omit<StaffNgCompanies,'revision'>={schema:'LK_STAFF_NG_V1',companyId,staffId,authority:'MASTER_K',state,keywords,sourceHash};
  return {...value,revision:hash(body(value))};
 }

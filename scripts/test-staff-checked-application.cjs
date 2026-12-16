@@ -32,6 +32,47 @@ async function test(name,fn){if(!reached&&name===from)reached=true;if(!reached)r
  await test('unsynced Source same-day allocation holds before target C write',async()=>{const f=await open();await f.apply();const other=f.e.copy(row(f));other[60]=f.e.literal(f.e.OTHER);other[2]=f.e.literal(f.e.NAME);other[6].effectiveValue=f.e.copy(other[2].effectiveValue);f.e.tables().get(2026101601).set(3,other);const ledger=f.e.copy(f.e.tables().get(2026102605).get(4));ledger[0]=f.e.literal(f.e.OTHER);const meta=JSON.parse(f.e.cellValue(ledger[19]));meta.caseId=f.e.OTHER;ledger[19]=f.e.literal(JSON.stringify(meta));f.e.tables().get(2026102605).set(5,ledger);const q=await advance(f);assert.equal(q.status,'blocked');assert.equal(f.e.cellValue(row(f)[2]),'');assert.equal(calendarCount(f),0);assert.equal(notice(f.e).length,0);});
  await test('unknown Source write cannot show reservation or automatically write again',async()=>{const f=await open();await f.apply();f.e.setNativeHandler(()=>{throw Error('SYNTHETIC_SOURCE_UNKNOWN');});await advance(f);const calls=f.e.state().nativeCalls;assert.equal(calendarCount(f),0);assert.equal(notice(f.e).length,0);await advance(f);assert.equal(f.e.state().nativeCalls,calls);assert.equal(jobView(f).applicationUnconfirmed,true);});
  await test('cancelled/revised/foreign/missing-proof reservations never enter calendar',async()=>{const f=await open();await f.apply();await advance(f);const j=jobView(f);assert.equal(calendarCount(f),1);for(const patch of [{cancelled:true},{status:'cancelled'},{revision:j.revision+1},{assignedUid:'another-uid'},{sourceMissing:true},{staffReservation:undefined},{staffApplicationCheck:undefined}])assert.equal(f.e.calendar.monthCalendar([{...j,...patch}],f.e.DATE.slice(0,7)).jobs.size,0);const old={id:'old-confirmed',dateKey:f.e.DATE,status:'assigned',applicationUnconfirmed:false};assert.equal(f.e.calendar.monthCalendar([old],f.e.DATE.slice(0,7)).jobs.size,1);assert.equal(f.e.calendar.monthCalendar([{...old,applicationUnconfirmed:true}],f.e.DATE.slice(0,7)).jobs.size,0);});
+  await test('Regional K is checked at application time for all three matching axes',async()=>{
+    for(const key of ['clientName','storeName','makerName',null]){
+      const f=await open(),e=f.e,parser=e.load('staff-parser');
+      const header=Array(20).fill(''),row=Array(20).fill('');
+      header[1]='名前';header[10]='NG会社';row[1]='SYNTHETIC_STAFF';row[18]='staff@example.invalid';
+      row[10]=key?f.job[key]:'';
+      const config={companyId:e.COMPANY,headerRow:1,dataStartRow:2,readRangeEndColumn:'T',sheetAreas:{},columns:{displayName:'B',email:'S'}};
+      const parsed=parser.parseStaffSheet('synthetic-staff-master','東北',[header,row],config);
+      const ng=e.load('staff-ng').mergeStaffNg(parsed.rows,e.COMPANY,e.STAFF);
+      assert.equal(ng.state,'OBSERVED');
+      e.documents().get('staffProfiles/'+e.STAFF).ngCompanies=ng;
+      if(key){
+        const before=JSON.stringify([...e.documents()]);
+        await assert.rejects(f.apply,err=>err.details?.reason==='staff_ng_match');
+        assert.equal(JSON.stringify([...e.documents()]),before);
+        assert.equal(e.state().nativeCalls,0);
+      }else{
+        await f.apply();
+        assert.equal(jobView(f).applicationUnconfirmed,true);
+        assert.equal(calendarCount(f),0);
+      }
+    }
+  });
+  await test('Regional K rejects missing headers, unread cells, mixed sources and conflicting restrictions',async()=>{
+    const {e}=await open(),mod=e.load('staff-ng'),header=Array(11).fill('');
+    header[10]='NG会社';
+    const observe=(sheetName,value,end=19,h=header)=>({
+      sourceRef:{sheetName,spreadsheetId:'synthetic-staff-master'},
+      ngCompanyObservation:mod.observeStaffNgCell(sheetName,h,[...Array(10).fill(''),value],end)
+    });
+    const merge=(...rows)=>mod.mergeStaffNg(rows,e.COMPANY,e.STAFF);
+    const region=observe('東北',''),main=observe('マスターデータ','');
+    assert.notEqual(merge(region).revision,merge(main).revision);
+    assert.equal(merge(main,observe('東北','X')).state,'CONFLICT');
+    assert.equal(merge(main,region).revision,merge(region,main).revision);
+    for(const row of [observe('抹消',''),observe('東北','',9),observe('東北','',19,[]),observe('東北','#REF!'),observe('東北',false),
+        {...main,ngCompanyObservation:region.ngCompanyObservation}]){
+      assert.equal(merge(row).state,'UNVERIFIED');
+    }
+    assert.equal(merge(main,observe('東北','#N/A')).state,'UNVERIFIED');
+  });
   await test('Master conflict, other sheet and unread K cannot become observed blank',async()=>{const {e}=await open(),m=e.load('staff-ng'),h=Array(11).fill('');h[10]='NG会社';const r=Array(11).fill(''),ref={spreadsheetId:'synthetic-master',sheetName:'マスターデータ'},one=m.observeStaffNgCell(ref.sheetName,h,r,10);r[10]='NG';const two=m.observeStaffNgCell(ref.sheetName,h,r,10);assert.equal(m.mergeStaffNg([{sourceRef:ref,ngCompanyObservation:one},{sourceRef:ref,ngCompanyObservation:two}],e.COMPANY,e.STAFF).state,'CONFLICT');assert.equal(m.mergeStaffNg([{sourceRef:{...ref,sheetName:'東北'},ngCompanyObservation:one}],e.COMPANY,e.STAFF).state,'UNVERIFIED');assert.equal(m.observeStaffNgCell(ref.sheetName,h,r,9).state,'UNVERIFIED');for(const raw of [42,{},'#N/A','#REF!','#DIV/0!']){r[10]=raw;assert.equal(m.observeStaffNgCell(ref.sheetName,h,r,19).state,'UNVERIFIED');}assert.deepEqual(Array.from(m.splitNgCompanies('ABC　ａｂｃ、abc')),['ABC','abc','ａｂｃ']);});
   for(const key of ['companyId','staffId','revision'])await test('NG '+key+' tampering refuses before reservation',async()=>{const f=await open();f.e.documents().get('staffProfiles/'+f.e.STAFF).ngCompanies[key]='synthetic-other';await assert.rejects(f.apply,e=>e.details?.reason==='staff_ng_unverified');assert.equal(f.job.status,'open');assert.equal(f.e.state().nativeCalls,0);});
   await test('nonempty NG requires all three dedicated matching axes',async()=>{const f=await open();ng(f.e,f.e.STAFF,'UNRELATED');delete f.job.makerName;assert.throws(()=>f.e.load('staff-ng').checkStaffNg(f.e.documents().get('staffProfiles/'+f.e.STAFF),f.job,f.e.COMPANY,f.e.STAFF),e=>e.code==='STAFF_NG_TARGET_UNVERIFIED');await assert.rejects(f.apply,e=>e.code==='failed-precondition'&&/募集条件が一致しません/.test(e.message));assert.equal(f.job.status,'open');assert.equal(f.e.state().nativeCalls,0);});

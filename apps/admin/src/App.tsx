@@ -1233,7 +1233,7 @@ const [monthBusy, setMonthBusy] = useState(false);
       shiftPreviewVersionRef.current++;setShiftPreview(null);setSyncBusy(false);setSyncSummary("未実行");
       resubmissionNeedsReviewRef.current=false;setResubmissionNeedsReview(false);
       closeComparison();expenseVersionRef.current++;
-      setStaffDirectoryMessage("");closeStaffPerformance();closeStaffDevices();resubmissionListVersionRef.current++;issuesVersionRef.current++;operationEpochRef.current++;operationLocksRef.current.clear();setOperationKeys([]);setIssuesBusy(false);setManualIssuesNextCursor(null);dashboardVersionRef.current++;setDashboardBusy(false);setDashboardError("");
+      setStaffDirectoryMessage("");resetStaffPerformance();resetStaffDevices();resubmissionListVersionRef.current++;issuesVersionRef.current++;operationEpochRef.current++;operationLocksRef.current.clear();setOperationKeys([]);setIssuesBusy(false);setManualIssuesNextCursor(null);dashboardVersionRef.current++;setDashboardBusy(false);setDashboardError("");
       expenseReadyRef.current=null;expenseLoadRef.current=null;expenseWriteRef.current=null;
       setExpenseJobId("");setExpenseReady(false);setExpenseBusy(false);setExpenseValues(blankExpense);setExpenseNote("");setExpenseStatus("未読込");
       exportRunRef.current=null;setExportBusy(false);
@@ -1253,7 +1253,9 @@ const [monthBusy, setMonthBusy] = useState(false);
       if(activeUid!==nextUid){
         activeUid=nextUid;
         setWorkspace("overview");
+        setWorkspaceView("home");
         setVisitedWorkspaces(["overview"]);
+        setVisitedViews(["overview:home"]);
         setOperationsLoadState("idle");
         setMonthHistory([]);
         setPilotReadiness(firebaseConfigured ? { ...demoPilotReadiness, checks:[] } : demoPilotReadiness);
@@ -2728,7 +2730,8 @@ async function previewRowCreation() {
       setStaffDevices(devices);setStaffDeviceStatus("ready");
     }catch(error){if(isCurrent()){setStaffDeviceStatus("error");if(propagateError)throw error;}}
   }
-  function closeStaffDevices(){openWorkspace("staff");staffDeviceVersionRef.current++;staffDeviceProfileRef.current=null;setDeviceStaffName("");setStaffDevices([]);setStaffDeviceStatus("idle");setStaffDeviceAuthPlan(null);setStaffDeviceAuthMessage("");}
+  function closeStaffDevices(){openWorkspace("staff");resetStaffDevices();}
+  function resetStaffDevices(){staffDeviceVersionRef.current++;staffDeviceProfileRef.current=null;setDeviceStaffName("");setStaffDevices([]);setStaffDeviceStatus("idle");setStaffDeviceAuthPlan(null);setStaffDeviceAuthMessage("");}
   function reloadStaffDevices(){if(staffDeviceProfileRef.current)void openStaffDevices(staffDeviceProfileRef.current);}
 
   async function reviewStaffDeviceAuthentication(enable = false) {
@@ -3422,7 +3425,8 @@ async function previewRowCreation() {
   }
 
 
-  function closeStaffPerformance(){openWorkspace("staff");performanceVersionRef.current++;setPerformance(null);setPerformanceBusy(false);}
+  function closeStaffPerformance(){openWorkspace("staff");resetStaffPerformance();}
+  function resetStaffPerformance(){performanceVersionRef.current++;setPerformance(null);setPerformanceBusy(false);}
 
 function updateJobForm<K extends keyof JobForm>(key:K,value:JobForm[K]) {
   setJobForm((current)=>({...current,[key]:value}));

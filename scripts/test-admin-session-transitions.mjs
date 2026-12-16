@@ -41,6 +41,10 @@ function harness({demo=false}={}){
   for(const m of effect.matchAll(/\b([A-Za-z_$][\w$]*Ref)\.current/g))scope[m[1]]={current:null};
   for(const m of effect.matchAll(/\b((?:demo|blank|default)[A-Z][A-Za-z0-9_]*)\b/g))scope[m[1]]={};
   scope.operationLocksRef={current:new Map()};scope.dashboardMonthRef={current:'2026-10'};scope.pushActionVersionRef={current:0};
+  scope.closeStaffPerformance=scope.closeStaffDevices=()=>assert.fail('Authentication must not navigate to staff');
+  scope.setWorkspace=value=>{state.workspace=value;};
+  scope.setWorkspaceView=value=>{state.view=value;};
+  scope.setVisitedViews=value=>{state.visitedViews=Array.from(value);};
   scope.setAdminAuthorized=value=>{state.authorized=value;state.events.push('authorized:'+value);};
   scope.setAdminShellRetained=value=>{state.retained=value;};
   scope.setAdminSessionReady=value=>{state.ready=value;state.events.push('ready:'+value);};
@@ -57,6 +61,9 @@ const h=harness();h.emit(null);await flush();assert.equal(h.state.authorized,fal
 const slow=gate();const a=user('synthetic-admin-a',{loadGate:slow});h.emit(a);await flush();
 assert.equal(h.state.authorized,true,'verified Admin is visible while a separate list read is pending');assert.equal(h.state.ready,false);
 slow.resolve();await flush();assert.equal(h.state.ready,true);
+assert.equal(h.state.workspace,'overview');
+assert.equal(h.state.view,'home');
+assert.deepEqual(h.state.visitedViews,['overview:home']);
 h.emit(null);await flush();assert.equal(h.state.authorized,false,'logout clears Admin authorization');assert.equal(h.state.ready,false);assert.equal(h.state.user,null);
 const oldToken=gate(),old=user('synthetic-old-admin',{tokenGate:oldToken});h.emit(old);await flush();
 const newer=user('synthetic-new-admin');h.emit(newer);await flush();assert.equal(h.state.authorized,true);assert.equal(h.state.user.uid,newer.uid);

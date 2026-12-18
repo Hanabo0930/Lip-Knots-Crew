@@ -8,6 +8,9 @@ const root=resolve('isolated');
 assert.equal(realpathSync(root),root);
 assert(!existsSync(resolve(root,'.git')));
 const pins={
+  "functions/src/index.ts": "7ded1da575a9f41036c43c6c7e9977e6ca58bab19f24441abb268d40f584477d",
+  "scripts/automation/practice-261216/settings.mjs": "1ac40acfa62aea4bde70a1cd987bd18c0576ba2f23e6a4dac1eea6959f81576e",
+  "scripts/automation/practice-261216/verify.mjs": "d869819c391b4ac1b5bc11a85f6e2ead992647412d0b4875aa702b07fc49119f",
   "config/automation/staging-safety.json": "2c0df11004567943c0e9f47c6e9f4cb3e31b0a2a4b96c9655beaa68084d4aab1",
   "scripts/automation/validate-staging-scope.mjs": "8f7b5ca795ae10a52179ee2372af174dc63ede4f9f97ac3dbe042f6621142be1",
   "scripts/automation/deploy-staging-functions.sh": "1119d18e206ac234dbd49817940e23e6d88ca7bcfdf2c4ec0dc47d2ac694fa88",
@@ -24,6 +27,25 @@ for(const [relative,hash] of Object.entries(pins)){
   assert.equal(createHash('sha256').update(body).digest('hex'),hash,relative);
   sources.set(relative,body);
 }
+// 全処理の設定を読み込む前に、初回専用コピーの入口をログイン1件に限定する。
+const verifyFile='scripts/automation/practice-261216/verify.mjs';
+const settingsFile='scripts/automation/practice-261216/settings.mjs';
+const indexFile='functions/src/index.ts';
+const loginEntry=[
+  'import { setGlobalOptions } from "firebase-functions/v2";',
+  '',
+  'setGlobalOptions({ region: "asia-northeast1", maxInstances: 20 });',
+  '',
+  'export { bootstrapSession } from "./auth";',
+  ''
+].join('\n');
+assert(sources.get(indexFile).startsWith(loginEntry));
+// 固定した認証コードの既定の管理者だけを引き継ぐ。入力や別の環境の値は受け付けない。
+const admin=sources.get('functions/src/auth.ts').match(/^const adminEmails = defineString\("ADMIN_EMAILS", \{ default: "([a-z0-9._+-]+@[a-z0-9.-]+)" \}\);$/m)?.[1];
+assert(admin);
+const verify=sources.get(verifyFile).replace("'DEFAULT_COMPANY_ID='",JSON.stringify('ADMIN_EMAILS='+admin)+",'DEFAULT_COMPANY_ID='");
+const settings=sources.get(settingsFile).replace('DEFAULT_COMPANY_ID:project','ADMIN_EMAILS:'+JSON.stringify(admin)+',DEFAULT_COMPANY_ID:project');
+assert(verify!==sources.get(verifyFile) && settings!==sources.get(settingsFile));
 const previous='lip-knots-crew-staging';
 const project='lip-knots-crew-practice-261216';
 const configFile='config/automation/staging-safety.json';
@@ -100,6 +122,6 @@ const shell=sources.get(shellFile).replace(marker, () => gate + marker).replace(
   .replace('--project "$lkc_project"','--project "$lkc_project" --project-number "$LKC_PROJECT_NUMBER"');
 assert(guard.includes('PRACTICE_REJECTED')&&runner.includes('checkDirectory(source);')&&runner.includes('projectNumber: process.env.LKC_PROJECT_NUMBER'));
 assert(!runner.includes(previous)&&!shell.includes(previous)&&shell.includes('--project-number'));
-for(const [file,text] of [[configFile,JSON.stringify(config,null,2)+'\n'],[guardFile,guard],[runnerFile,runner],[shellFile,shell]]){
+for(const [file,text] of [[indexFile,loginEntry],[verifyFile,verify],[settingsFile,settings],[configFile,JSON.stringify(config,null,2)+'\n'],[guardFile,guard],[runnerFile,runner],[shellFile,shell]]){
   writeFileSync(resolve(root,file),text);
 }

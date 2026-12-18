@@ -1,0 +1,106 @@
+name: Crew practice 261216 - initial login only
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        type: string
+        required: true
+        description: "確認済みのmainの版（40文字）"
+      confirmation:
+        type: string
+        required: true
+        description: "新練習環境の初回ログイン処理のみ"
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: lkc-practice-261216-deploy
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: github.repository == 'Hanabo0930/Lip-Knots-Crew' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: main
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check trusted main and successful release checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          [[ "$CONFIRMATION" == 'DEPLOY_CREW_PRACTICE_261216' ]]
+          [[ "$REVIEWED_SHA" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-candidate.yml/runs?head_sha=$GITHUB_SHA&event=push" --jq '.workflow_runs | max_by(.id) | .conclusion')" == success ]]
+          [[ "$(git rev-parse origin/main)" == "$GITHUB_SHA" ]]
+          node scripts/automation/check-deploy-source-integrity.mjs --repository . --base origin/main --head HEAD
+          node scripts/automation/check-function-auth-guards.mjs --repository . --ref "$GITHUB_SHA" --functions bootstrapSession --require-pass
+
+  install:
+    needs: review
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: lkc-practice-261216
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      LKC_PROJECT_ID: ${{ vars.LKC_PROJECT_ID }}
+      LKC_PROJECT_NUMBER: ${{ vars.LKC_PROJECT_NUMBER }}
+      DEPLOY_IDENTITY: ${{ vars.GCP_PRACTICE_DEPLOY_SERVICE_ACCOUNT }}
+      PROVIDER: ${{ vars.GCP_PRACTICE_WORKLOAD_IDENTITY_PROVIDER }}
+      LKC_PRACTICE_DEPLOY_ENABLED: ${{ vars.LKC_PRACTICE_DEPLOY_ENABLED }}
+      REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+      LKC_CONFIRMATION: ${{ inputs.confirmation }}
+      LKC_REGION: asia-northeast1
+      LKC_SOURCE_REF: main
+      LKC_OPERATION: deploy
+      LKC_FUNCTIONS: bootstrapSession
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+      - name: Check approved target before authentication
+        run: |
+          set -euo pipefail
+          mkdir isolated
+          git archive "$GITHUB_SHA" -- apps functions scripts config package.json package-lock.json firebase.json ':!functions/.env.example' ':!functions/.env.production.example' ':!functions/.env.staging.example' | tar -x -C isolated
+          node scripts/automation/practice-261216/assemble.mjs
+          cd isolated
+          node scripts/automation/practice-261216/test.mjs
+          node scripts/automation/practice-261216/verify.mjs check
+          npm ci --ignore-scripts
+          npm run build -w @lkc/functions
+      - name: Recheck after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-candidate.yml/runs?head_sha=$GITHUB_SHA&event=push" --jq '.workflow_runs | max_by(.id) | .conclusion')" == success ]]
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          project_id: ${{ vars.LKC_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_PRACTICE_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_PRACTICE_DEPLOY_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
+      - name: First installation with transfers and notifications paused
+        working-directory: isolated
+        run: |
+          set -euo pipefail
+          node scripts/automation/practice-261216/verify.mjs prepare
+          export LKC_SOURCE_DIRECTORY="$PWD"
+          bash scripts/automation/deploy-staging-functions.sh
+          node scripts/automation/practice-261216/verify.mjs verify

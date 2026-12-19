@@ -1,7 +1,11 @@
-name: Crew practice 261216 - initial login only
+name: Crew practice 261216 - finish existing login only
 on:
   workflow_dispatch:
     inputs:
+      finish_revision:
+        type: string
+        required: true
+        description: "設定を完了する作成済みログインの版"
       reviewed_sha:
         type: string
         required: true
@@ -32,9 +36,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+          FINISH_REVISION: ${{ inputs.finish_revision }}
           CONFIRMATION: ${{ inputs.confirmation }}
         run: |
           set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$FINISH_REVISION" == bootstrapsession-00001-juj ]]
           [[ "$CONFIRMATION" == 'DEPLOY_CREW_PRACTICE_261216' ]]
           [[ "$REVIEWED_SHA" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
@@ -60,6 +66,7 @@ jobs:
       LKC_PRACTICE_DEPLOY_ENABLED: ${{ vars.LKC_PRACTICE_DEPLOY_ENABLED }}
       REVIEWED_SHA: ${{ inputs.reviewed_sha }}
       LKC_CONFIRMATION: ${{ inputs.confirmation }}
+      FINISH_REVISION: ${{ inputs.finish_revision }}
       LKC_REGION: asia-northeast1
       LKC_SOURCE_REF: main
       LKC_OPERATION: deploy
@@ -96,11 +103,10 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_PRACTICE_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_PRACTICE_DEPLOY_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
-      - name: First installation with transfers and notifications paused
+      - name: Finish existing login entry only
         working-directory: isolated
         run: |
           set -euo pipefail
-          node scripts/automation/practice-261216/verify.mjs prepare
-          export LKC_SOURCE_DIRECTORY="$PWD"
-          bash scripts/automation/deploy-staging-functions.sh
+          node scripts/automation/practice-261216/verify.mjs verify
+          node scripts/automation/practice-261216/finish-login.mjs
           node scripts/automation/practice-261216/verify.mjs verify

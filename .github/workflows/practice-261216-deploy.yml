@@ -1,7 +1,12 @@
-name: Crew practice 261216 - finish existing login only
+name: Crew practice 261216 - protected login or initial practice screens
 on:
   workflow_dispatch:
     inputs:
+      operation:
+        description: "処理を選択（画面は新練習の初回のみ）"
+        required: true
+        type: choice
+        options: [login, screens]
       finish_revision:
         type: string
         required: true
@@ -13,7 +18,7 @@ on:
       confirmation:
         type: string
         required: true
-        description: "新練習環境の初回ログイン処理のみ"
+        description: "選択した処理専用の確認文字列"
 permissions:
   contents: read
   actions: read
@@ -37,11 +42,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
           FINISH_REVISION: ${{ inputs.finish_revision }}
+          OPERATION: ${{ inputs.operation }}
           CONFIRMATION: ${{ inputs.confirmation }}
         run: |
           set -euo pipefail
           [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$FINISH_REVISION" == bootstrapsession-00002-hef ]]
-          [[ "$CONFIRMATION" == 'DEPLOY_CREW_PRACTICE_261216' ]]
+          case "$OPERATION" in
+            login) [[ "$CONFIRMATION" == 'DEPLOY_CREW_PRACTICE_261216' ]] ;;
+            screens) [[ "$CONFIRMATION" == 'FIRST_SCREENS_CREW_PRACTICE_261216' ]] ;;
+            *) exit 1 ;;
+          esac
           [[ "$REVIEWED_SHA" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-candidate.yml/runs?head_sha=$GITHUB_SHA&event=push" --jq '.workflow_runs | max_by(.id) | .conclusion')" == success ]]
@@ -50,6 +60,7 @@ jobs:
           node scripts/automation/check-function-auth-guards.mjs --repository . --ref "$GITHUB_SHA" --functions bootstrapSession --require-pass
 
   install:
+    if: inputs.operation == 'login'
     needs: review
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -110,3 +121,57 @@ jobs:
           node scripts/automation/practice-261216/verify.mjs verify
           node scripts/automation/practice-261216/finish-login.mjs
           node scripts/automation/practice-261216/verify.mjs verify
+
+  screens:
+    if: inputs.operation == 'screens'
+    needs: review
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    environment: lkc-practice-261216
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      LKC_PROJECT_ID: ${{ vars.LKC_PROJECT_ID }}
+      LKC_PROJECT_NUMBER: ${{ vars.LKC_PROJECT_NUMBER }}
+      DEPLOY_IDENTITY: ${{ vars.GCP_PRACTICE_DEPLOY_SERVICE_ACCOUNT }}
+      PROVIDER: ${{ vars.GCP_PRACTICE_WORKLOAD_IDENTITY_PROVIDER }}
+      LKC_PRACTICE_DEPLOY_ENABLED: ${{ vars.LKC_PRACTICE_DEPLOY_ENABLED }}
+      REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+      LKC_CONFIRMATION: ${{ inputs.confirmation }}
+      FINISH_REVISION: ${{ inputs.finish_revision }}
+      LKC_REGION: asia-northeast1
+      LKC_SOURCE_REF: main
+      LKC_OPERATION: screens
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+      - name: Verify pinned practice sources before authentication
+        run: |
+          set -euo pipefail
+          node scripts/automation/practice-261216/screens.mjs prepare
+          cd "$RUNNER_TEMP/crew-screens"
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Recheck after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-candidate.yml/runs?head_sha=$GITHUB_SHA&event=push" --jq '.workflow_runs | max_by(.id) | .conclusion')" == success ]]
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          project_id: ${{ vars.LKC_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_PRACTICE_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_PRACTICE_DEPLOY_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
+      - name: Preview both sites and release only the checked versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/automation/practice-261216/screens.mjs publish

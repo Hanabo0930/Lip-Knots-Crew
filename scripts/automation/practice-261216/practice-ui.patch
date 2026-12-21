@@ -1,0 +1,401 @@
+diff --git a/apps/admin/src/App.tsx b/apps/admin/src/App.tsx
+index 0d422ee..7ec7228 100644
+--- a/apps/admin/src/App.tsx
++++ b/apps/admin/src/App.tsx
+@@ -1,3 +1,4 @@
++import ApplicantSelection from "./ApplicantSelection";
+ import {userMessage} from "../../user-message";
+ import { isRecruitmentMailEntry } from "./recruitment-mail-entry";
+ import {ownerNameUpEntry} from "./owner-nameup-channel";
+@@ -4400,7 +4401,10 @@ function downloadCsv(filename:string,content:string) {
+         <article><small>シフト表への反映の記録</small><strong>{sheetIssues.length}件</strong></article>
+       </section></details></WorkspacePanel>
+
+-      <WorkspacePanel view="issues" activeView={workspaceView} visitedViews={visitedViews} group="overview" active={workspace} visited={visitedWorkspaces} ready={true}><Suspense fallback={<p role="status">書込エラーを読込中…</p>}><AdminSheetIssuePanel sheetIssues={sheetIssues} issuesBusy={issuesBusy} operationKeys={operationKeys} loadSheetIssues={loadSheetIssues} manualNextCursor={manualIssuesNextCursor} loadMoreManualIssues={()=>loadSheetIssues(undefined,false,manualIssuesNextCursor??undefined)} retrySheetIssue={retrySheetIssue} acknowledgeSheetIssue={acknowledgeSheetIssue} selectMonthlyTransfer={selectMonthlyTransfer}/></Suspense></WorkspacePanel>
++      <WorkspacePanel view="issues" activeView={workspaceView} visitedViews={visitedViews} group="overview" active={workspace} visited={visitedWorkspaces} ready={true}>
++        {firebaseConfigured&&functions&&adminSessionReady&&workspaceView==="issues"&&sessionUser&&
++          <ApplicantSelection key={sessionUser.uid} call={async(name,data)=>(await httpsCallable(functions!,name)(data)).data}/>}
++        <Suspense fallback={<p role="status">書込エラーを読込中…</p>}><AdminSheetIssuePanel sheetIssues={sheetIssues} issuesBusy={issuesBusy} operationKeys={operationKeys} loadSheetIssues={loadSheetIssues} manualNextCursor={manualIssuesNextCursor} loadMoreManualIssues={()=>loadSheetIssues(undefined,false,manualIssuesNextCursor??undefined)} retrySheetIssue={retrySheetIssue} acknowledgeSheetIssue={acknowledgeSheetIssue} selectMonthlyTransfer={selectMonthlyTransfer}/></Suspense></WorkspacePanel>
+
+
+
+diff --git a/apps/admin/src/ApplicantSelection.tsx b/apps/admin/src/ApplicantSelection.tsx
+new file mode 100644
+index 0000000..ebe28af
+--- /dev/null
++++ b/apps/admin/src/ApplicantSelection.tsx
+@@ -0,0 +1,48 @@
++import {useEffect,useState,useRef} from "react";
++type Applicant={id:string;jobId:string;staffName:string;dateKey:string;storeName:string};
++type Call=(action:string,data:object)=>Promise<unknown>;
++
++export default function ApplicantSelection({call}:{call:Call}){
++  const [items,setItems]=useState<Applicant[]>([]);
++  const [busy,setBusy]=useState(true);
++  const [message,setMessage]=useState("");
++  const lock=useRef(false);
++  async function refresh(success=""){
++    if(lock.current)return;
++    lock.current=true;
++    setBusy(true);
++    try{
++      const result=await call("listJobApplications",{}) as {items:Applicant[]};
++      setItems(result.items);
++      setMessage(success);
++    }catch{
++      setItems([]);
++      setMessage(success+" 応募者を確認できません。社長のアカウントで一覧を更新してください。");
++    }finally{lock.current=false;setBusy(false);}
++  }
++  useEffect(()=>{void refresh()},[]);
++  async function choose(item:Applicant){
++    if(lock.current||!window.confirm(item.dateKey+"　"+item.storeName+"\n"+item.staffName+" さんのネームアップは済みましたか？\nこの方の勤務を確定し、月別シフト表に反映します。"))return;
++    lock.current=true;
++    setBusy(true);
++    let result="";
++    try{
++      const response=await call("confirmJobApplicant",{id:item.id,clientNameUpConfirmed:true}) as {jobId:string;status:string};
++      if(response.jobId!==item.jobId||!["selected","alreadySelected"].includes(response.status))throw Error();
++      result=response.status==="alreadySelected"?"この勤務は確定済みです。追加の転記はありません。":item.staffName+" さんの勤務を確定しました。月別シフト表への反映を受け付けました。";
++    }catch{result="確定結果を確認できません。応募者とシフト表を確認してください。";}
++    finally{lock.current=false;}
++    await refresh(result);
++  }
++  return <section className="panel" aria-label="応募者の確定" aria-busy={busy}>
++    <div className="section-heading"><h2>応募者から勤務する方を選ぶ</h2>
++      <button className="secondary" disabled={busy} onClick={()=>void refresh()}>一覧を更新</button></div>
++    <p>先方へのネームアップが済んだら、勤務する方を選んでください。</p>
++    {message&&<p role="status">{message}</p>}
++    {!items.length&&!message&&<p>{busy?"確認しています…":"確定待ちの応募はありません。"}</p>}
++    {items.map(item=><div key={item.id} style={{display:"flex",alignItems:"center",gap:14,flexWrap:"wrap",padding:"16px 0",borderTop:"1px solid #e7dfe5"}}>
++      <div style={{flex:"1 1 210px"}}>{item.dateKey.replaceAll("-","/")}　{item.storeName}<br/><strong>{item.staffName}</strong></div>
++      <button disabled={busy} onClick={()=>void choose(item)}>{item.staffName} さんで確定</button>
++    </div>)}
++  </section>;
++}
+diff --git a/apps/staff/src/App.tsx b/apps/staff/src/App.tsx
+index c6bc992..1d997e9 100644
+--- a/apps/staff/src/App.tsx
++++ b/apps/staff/src/App.tsx
+@@ -1,3 +1,4 @@
++import {ApplicationHistory,useApplicationHistory} from "./ApplicationHistory";
+ import {userMessage} from "../../user-message";
+ import { loadWhenShown } from "./loadWhenShown";
+ import {staffShiftVisible,staffReservationConfirmed,type ReservationJob} from './job-list';
+@@ -190,11 +191,11 @@ const CONTACT_PHONE="08037906064";
+ const CONTACT_PHONE_LABEL="080-3790-6064";
+ const CONTACT_FORM_URL="https://lipknots.com/contact/";
+ const CONTACT_EMAIL_SUBJECT="Lip Knots Crewからのお問い合わせ";
+-const STAGING_ADMIN_APP_URL="https://lip-knots-crew-staging-admin.web.app";
++const STAGING_ADMIN_APP_URL="https://lkc-practice-admin-261216.web.app";
+ let emailLinkSignInAttempt:{url:string;task:Promise<void>}|null=null;
+ let lastPushStatusRefreshAt=0;
+ let lastBusinessDataRefreshAt=0;
+-function stagingAdminLoginUrl(){const host=window.location.hostname;return host==="lip-knots-crew-staging.web.app"||host.startsWith("lip-knots-crew-staging--")?STAGING_ADMIN_APP_URL:"";}
++function stagingAdminLoginUrl(){const host=window.location.hostname;return host==="lip-knots-crew-practice-261216.web.app"||host.startsWith("lip-knots-crew-practice-261216--")?STAGING_ADMIN_APP_URL:"";}
+ function jobAccent(menuName:unknown){let hash=0;for(const char of typeof menuName==="string"&&menuName.trim()?menuName:"案件")hash=((hash*31)+char.codePointAt(0)!)|0;return JOB_ACCENTS[Math.abs(hash)%JOB_ACCENTS.length]??JOB_ACCENTS[0];}
+ function jobKind(menuName:unknown){return typeof menuName==="string"?menuName.replace(/[（(].*$/u,"").trim()||"業務確認中":"業務確認中";}
+ function submissionSummary(job:Job){const sales=job.submissionStatus?.salesFloor;const salesCompleted=sales?.completed===true||sales?.clientSubmitted===true||sales?.lipKnotsSubmitted===true?true:sales?.completed;const label=(value:unknown)=>value===true?"完了":value===false?"未完了":"未確認";return `売場写真：${label(salesCompleted)} / 報告書：${label(job.submissionStatus?.report?.completed)}`;}
+@@ -269,6 +270,12 @@ export default function App(){
+   },[]);
+   const [expandedOpenJobId,setExpandedOpenJobId]=useState("");
+   const [pendingApplicationJobId,setPendingApplicationJobId]=useState("");
++  const applicationHistory=useApplicationHistory(
++    !firebaseConfigured?"demo":user&&companyId&&staffId?JSON.stringify([user.uid,companyId,staffId]):"",
++    view==="jobs",async()=>{
++      const response=await httpsCallable(functions!,"listJobApplications")({});
++      return (response.data as {items:ReturnType<typeof useApplicationHistory>["items"]}).items;
++    });
+   const [acceptedApplicationJobId,setAcceptedApplicationJobId]=useState("");
+   const applicationResultButtonRef=useRef<HTMLButtonElement|null>(null);
+   const applicationResultFocusRef=useRef<{authVersion:number;navigationVersion:number}|null>(null);
+@@ -389,7 +396,7 @@ export default function App(){
+         setMyJobs(jobs=>jobs.filter(job=>job.id!==acceptedApplicationJobId));return;
+       }
+       setMyJobs(jobs=>orderAssignedJobs([...jobs.filter(job=>job.id!==candidate.id),candidate]));
+-      if(!staffReservationConfirmed(candidate))return;
++      if(!staffShiftVisible(candidate)||!staffReservationConfirmed(candidate))return;
+       const key=candidate.id+'|'+candidate.staffReservation!.sourceProofHash;
+       if(reservationNoticesRef.current.seen.has(key))return;reservationNoticesRef.current.seen.add(key);
+       setMessage('勤務枠を確保しました。カレンダーに予定が入りました。');
+@@ -418,7 +425,7 @@ export default function App(){
+   const businessRefreshInFlightRef=useRef(false);
+   const applicationAttemptsRef=useRef(new Map<string,ApplicationAttempt>());
+   const [,refreshApplicationAttempts]=useState(0);
+-  const applicationAttemptsReadError="保存済みの応募確認記録を読み込めません。ブラウザーの保存設定とシフトでの確定状況を確認してください。";
++  const applicationAttemptsReadError="保存済みの応募確認記録を読み込めません。ブラウザーの保存設定と応募履歴を確認してください。";
+   useEffect(()=>{
+     if(!firebaseConfigured||!companyId||!staffId||!user?.uid)return;
+     return observeApplicationAttempts(applicationAttemptOwner(companyId,staffId,user.uid),attempts=>{
+@@ -482,6 +489,7 @@ export default function App(){
+       where("dateKey",">=",businessDate),orderBy("dateKey","asc"),limit(liveOpenLimit+1)),{includeMetadataChanges:true},snap=>{
+       if(!current()||snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
+       if(snap.docs.some(row=>row.data().companyId!==companyId||row.data().status!=="open")){setOpenWatchFailed(true);return;}
++      if(snap.docChanges().some(change=>change.type==="removed"))void applicationHistory.reload();
+       const rows=snap.docs.slice(0,liveOpenLimit);
+       openJobsCursorRef.current=rows.at(-1)??null;
+       openJobsDateRef.current=businessDate;
+@@ -492,7 +500,7 @@ export default function App(){
+     return ()=>{stopped=true;stop();};
+   },[user,companyId,staffId,sessionRevoked,view,openJobsStatus,businessDate,liveOpenLimit,suspendOpenWatch]);
+
+-  const visibleOpenJobs=useMemo(()=>availableOpenJobs(openJobs,businessDate),[openJobs,businessDate]);
++  const visibleOpenJobs=useMemo(()=>availableOpenJobs(openJobs,businessDate).filter(job=>!applicationHistory.items.some(entry=>entry.jobId===job.id&&entry.status==="pending")),[openJobs,businessDate,applicationHistory.items]);
+   const matchingOpenJobs=useMemo(()=>filterOpenJobs(visibleOpenJobs,openJobQuery),[visibleOpenJobs,openJobQuery]);
+   const openJobPageSlice=shiftPage(matchingOpenJobs,openJobPage);
+   function moveOpenJobPage(page:number){setOpenJobPage(page);openJobListRef.current?.focus({preventScroll:true});openJobListRef.current?.scrollIntoView({block:"start"});}
+@@ -1124,7 +1132,7 @@ export default function App(){
+       setBusinessDataStatus("ready");
+       setBusinessDataSource("live");
+       setBusinessRefreshMs(Math.round(performance.now()-started));
+-      if(showFailure)setMessage("シフトを更新しました。応募した日付と店舗を確認してください。");
++      if(showFailure)setMessage("シフトを更新しました。");
+       if(openJobsStatus!=="idle")void refreshOpenJobs(false,companyId);
+     }catch(error){
+       if(authLoadVersion!==authLoadVersionRef.current)return;
+@@ -1134,7 +1142,7 @@ export default function App(){
+         setMessage("シフトを表示できません。再読み込みしてください。");return;
+       }
+       setBusinessDataSource("stale");
+-      if(showFailure)setMessage(businessDataStatus==="ready"?"シフトの最新情報を確認できませんでした。前の一覧を表示しています。応募結果は未確認です。通信状態を確認して、もう一度更新してください。":"シフト一覧を取得できませんでした。応募結果は未確認です。通信状態を確認して、もう一度更新してください。");
++      if(showFailure)setMessage(businessDataStatus==="ready"?"シフトの最新情報を確認できませんでした。前の一覧を表示しています。通信状態を確認して、もう一度更新してください。":"シフト一覧を取得できませんでした。通信状態を確認して、もう一度更新してください。");
+     }finally{
+       if(authLoadVersion===authLoadVersionRef.current){businessRefreshInFlightRef.current=false;setBusinessRefreshing(false);}
+     }
+@@ -1575,10 +1583,9 @@ export default function App(){
+   async function applyMailApplication(item:MailApplication){
+     return apply({...item.job,mailApplication:{id:item.id,revision:item.revision}});
+   }
+-  function viewMailApplicationShift(jobId:string){
+-    const job=myJobs.find(item=>item.id===jobId);
+-    if(job){void openShiftJob(job,()=>navigate("shifts"));return;}
+-    navigate("shifts");void refreshBusinessData(true);
++  function viewApplicationHistory(){
++    void applicationHistory.reload();
++    applicationResultButtonRef.current?.focus();
+   }
+
+   async function readAcceptedApplicationReceipts(attempts:{jobId:string;requestId:string}[],isCurrent:()=>boolean){
+@@ -1628,9 +1635,11 @@ export default function App(){
+           if(!isCurrent())return;
+         }
+         refreshApplicationAttempts(value=>value+1);
++        if(accepted.length)await applicationHistory.reload();
++        if(!isCurrent())return;
+         const missing=attempts.length-accepted.length;
+         setMessage(
+-          (accepted.length?"応募"+accepted.length+"件の受付を確認しました。「シフトを更新」で現在の担当状況を確認してください。":"")+
++          (accepted.length?"応募"+accepted.length+"件の受付を確認しました。応募履歴をご確認ください。":"")+
+           (missing?"受付を確認できない応募が"+missing+"件あります。応募記録は端末に残しています。通信状態を確認し、結果が分からない場合は管理者へお問い合わせください。":""),
+         );
+       },{setMessage:value=>{if(isCurrent())setMessage(value);}});
+@@ -1647,7 +1656,7 @@ export default function App(){
+       await run("apply-action",async()=>{
+         setPendingApplicationJobId(job.id);
+         try{
+-          if(!firebaseConfigured){accepted=true;applicationResultFocusRef.current={authVersion:authLoadVersion,navigationVersion};setAcceptedApplicationJobId(job.id);setMessage("デモ：応募を受け付けました。まだ確定前です。確定すると「シフト」のカレンダーに表示されます。");setOpenJobs(v=>v.filter(x=>x.id!==job.id));setMyJobs(v=>[...v.filter(x=>x.id!==job.id),{...job,status:"assigned",applicationUnconfirmed:true}]);setExpandedOpenJobId("");return;}
++          if(!firebaseConfigured){accepted=true;applicationResultFocusRef.current={authVersion:authLoadVersion,navigationVersion};setAcceptedApplicationJobId(job.id);setMessage("デモ：応募を受け付けました。まだ確定前です。確定すると「シフト」のカレンダーに表示されます。");setOpenJobs(v=>v.filter(x=>x.id!==job.id));applicationHistory.demo(job);setExpandedOpenJobId("");return;}
+           if(!functions)throw new Error("応募の接続準備を確認できません。画面を再読み込みして、もう一度お試しください。");
+           const owner=applicationAttemptOwner(companyId,staffId,user?.uid??"");
+           let isNewAttempt=false;
+@@ -1664,9 +1673,9 @@ export default function App(){
+           if(!confirmed.length){
+             // サーバーの重複防止記録は24時間。期限を超えた再送は自動で新規応募にしない。
+             const attemptAge=Date.now()-attempt.startedAt;
+-            if(attemptAge<0)throw new Error("端末の日時が前回の応募時点より前になっています。端末の日時設定を確認し、「シフト」で「シフトを更新」を押して確定状況を確認してください。");
++            if(attemptAge<0)throw new Error("端末の日時が前回の応募時点より前になっています。端末の日時設定を確認し、応募履歴を確認してください。");
+             if(attemptAge>=23*60*60*1000){
+-              throw new Error("前回の応募から時間が経過したため、この画面からの再送を停止しています。「シフト」で「シフトを更新」を押して確定状況を確認し、見つからない場合は管理者に応募結果を確認してください。");
++              throw new Error("前回の応募から時間が経過したため、この画面からの再送を停止しています。応募履歴を確認し、見つからない場合は管理者に応募結果を確認してください。");
+             }
+             let response;
+             try{response=await httpsCallable(functions,"applyToJob")({jobId:job.id,requestId:attempt.requestId,...(attempt.expectedJobRevision!==undefined?{expectedJobRevision:attempt.expectedJobRevision}:{}),...(attempt.expectedSourceRevision?{expectedSourceRevision:attempt.expectedSourceRevision}:{}),...(attempt.mailApplicationId?{mailApplicationId:attempt.mailApplicationId,mailApplicationRevision:attempt.mailApplicationRevision}:{})});}
+@@ -1715,25 +1724,22 @@ export default function App(){
+             }
+             if(!isCurrentAction())return;
+             const result=response?.data;
++            const receipt=result as {appliedAt?:unknown;assignedAt?:unknown}|undefined;
++            const receivedAt=receipt?.appliedAt??receipt?.assignedAt;
+             if(!result||typeof result!=="object"||!("ok" in result)||result.ok!==true||
+-               !("jobId" in result)||result.jobId!==job.id||!("assignedAt" in result)||
+-               typeof result.assignedAt!=="string"||!Number.isFinite(Date.parse(result.assignedAt))){
+-              throw new Error("応募結果を確認できません。もう一度応募を確認するか、「シフト」で確定状況を確認してください。");
++               !("jobId" in result)||result.jobId!==job.id||
++               typeof receivedAt!=="string"||!Number.isFinite(Date.parse(receivedAt))){
++              throw new Error("応募結果を確認できません。もう一度応募を確認するか、応募履歴をご確認ください。");
+             }
+           }
+           accepted=true;
+           await clearResolvedApplication(owner,job.id,attempt.requestId,isCurrentAction);
+           if(!isCurrentAction())return;
+           applicationResultFocusRef.current={authVersion:authLoadVersion,navigationVersion};setAcceptedApplicationJobId(job.id);
+-          setMessage("応募を受け付けました。勤務枠の確認が済むと、カレンダーに予定が表示されます。");
++          setMessage("応募を受け付けました。勤務はまだ確定していません。");
+           setOpenJobs(current=>current.filter(item=>item.id!==job.id));
+           setExpandedOpenJobId("");
+-          let assignedShiftLoaded=false;
+-          try{assignedShiftLoaded=Boolean(await loadTaskJob(job.id));}catch{}
+-          if(!isCurrentAction())return;
+-          try{if(await loadOpenJobs()===false)throw new Error("募集一覧の更新を確認できません。");}
+-          catch{if(isCurrentAction())setMessage("応募は受付済みです。募集一覧の更新を確認できませんでした。「募集案件を更新」で最新情報を確認してください。");}
+-          if(isCurrentAction()&&!assignedShiftLoaded)setMessage("応募は受付済みです。シフトの現在の状態を確認できません。「シフト」で「シフトを更新」を押して担当の確認状況を確認してください。");
++          await applicationHistory.reload();
+         }finally{if(isCurrentAction())setPendingApplicationJobId("");}
+       },{setMessage:value=>{if(isCurrentAction())setMessage(value);}});
+     }catch{return accepted&&isCurrentAction();}
+@@ -2447,7 +2453,7 @@ export default function App(){
+       ? <div className="empty" role="group" aria-label="募集案件の読込エラー"><p>案件を読み込めませんでした。通信状態を確認して、もう一度お試しください。</p><button className="secondary" onClick={()=>void refreshOpenJobs()} disabled={isPending("apply-action")||isPending("open-jobs-refresh")}>もう一度試す</button></div>
+       : null;
+   const diagnosticSummaryLabel=diagnosticReport?.summary==="pass"?"すべて正常":diagnosticReport?.summary==="warn"?"確認あり":diagnosticReport?"エラーあり":"診断中";
+-  const acceptedApplicationJob=myJobs.find(job=>job.id===acceptedApplicationJobId);
++
+   const receiptLookupPending=isPending("application-receipts");
+   const applicationPending=isPending("apply-action")||receiptLookupPending;
+   const openJobsRefreshing=isPending("open-jobs-refresh");
+@@ -2509,10 +2515,10 @@ export default function App(){
+       <section><h2>次回シフト</h2>{businessDataFallback??(nextShift?<article className="job shift-job" style={{"--job-accent":jobAccent(nextShift.menuName)} as CSSProperties}><span className="date">{shiftDateLabel(nextShift)}</span><span className="job-kind">{jobKind(nextShift.menuName)}</span><h3>{shiftTextLabel(nextShift.storeName,"店舗確認中")}</h3><p>{shiftTextLabel(nextShift.makerName,"メーカー確認中")} / {shiftTextLabel(nextShift.menuName,"業務確認中")}</p><span className="prep-chip">{prepSummary(nextShift)}</span><button onClick={()=>void openShiftJob(nextShift,()=>navigate("shifts"))}>シフトを開く</button></article>:<div className="home-shift-empty"><strong>{businessDataSource==="live"?"確定シフトはありません":"前回確認時点では確定シフトはありません"}</strong><button className="secondary" onClick={()=>navigate("jobs")}>募集案件を見る</button></div>)}</section>
+       <section className={`panel push-panel ${pushEnabled&&!pushStatusUncertain&&currentPushPermission()==="granted"?"enabled":""}`} aria-busy={pushActionPending}><div className="section-heading"><div><h2>スマホへの通知</h2><p>大切な業務通知を受け取ります。</p></div><div className="push-summary-actions"><span role="status" className={pushEnabled&&!pushStatusUncertain&&currentPushPermission()==="granted"?"push-status enabled":"push-status"}>{currentPushPermission()==="denied"?"端末で拒否中":currentPushPermission()==="unsupported"?"通知非対応":pushStatusUncertain?"通知状態未確認":pushEnabled&&currentPushPermission()==="granted"?"通知ON":"通知OFF"}</span>{pushEnabled&&<button className="ghost push-settings-toggle" aria-expanded={showPushActions} aria-controls="push-enabled-actions" onClick={()=>setShowPushActions(value=>!value)} disabled={pushActionPending}>{showPushActions?"閉じる":"設定"}</button>}</div></div>{pushStatusUncertain&&<div><p className="muted">通知の登録状態を確認できません。通信状態を確認して、もう一度お試しください。</p><button className="secondary" onClick={()=>void retryPushStatus()} disabled={pushActionPending} aria-busy={pendingPushAction==="status"}>{pendingPushAction==="status"?"確認中…":"通知状態を再確認"}</button></div>}{currentPushPermission()==="denied"&&<p className="muted">端末・ブラウザーの設定で、このアプリの通知を許可してください。変更後はこの画面を開き直して状態を確認してください。</p>}{currentPushPermission()==="unsupported"&&<p className="muted">この環境ではプッシュ通知を利用できません。ホームの「今日やること」から対応事項を確認してください。</p>}{!pushEnabled?<div className="push-actions"><button onClick={()=>void enablePush()} disabled={pushActionPending}>{pendingPushAction==="enable"?"処理中…":"通知を有効にする"}</button></div>:showPushActions&&<div id="push-enabled-actions" className="push-actions"><button className="secondary" onClick={()=>void requestPushTest()} disabled={pushActionPending}>{pendingPushAction==="test"?"処理中…":"通知テスト"}</button><button className="ghost" onClick={()=>void disablePush()} disabled={pushActionPending}>{pendingPushAction==="disable"?"処理中…":"通知OFF"}</button></div>}</section>
+     </>}
+-    {view==="jobs"&&<section className="crew-vacancies" aria-busy={applicationPending||openJobsRefreshing||openJobsStatus==="loading"}><div className="section-heading"><h2 ref={jobsHeadingRef} tabIndex={-1}>募集中の案件</h2><button className="secondary" onClick={()=>void refreshOpenJobs()} disabled={applicationPending||openJobsRefreshing||openJobsStatus==="loading"} aria-busy={openJobsRefreshing}>{openJobsRefreshing?"更新中…":"募集案件を更新"}</button></div>{openWatchFailed&&<p role="alert">新しい募集を自動で表示できません。「募集案件を更新」を押してください。</p>}<p><button ref={mailButtonRef} className="secondary" aria-expanded={showMailApplications} aria-controls="mail-applications-panel" onClick={()=>{if(showMailApplications)closeMailApplications();else void openMailApplications();}} disabled={applicationPending}>{showMailApplications?"メール応募を閉じる":"メールからの応募を確認"}</button></p>{showMailApplications&&<div id="mail-applications-panel">{MailPanel?<MailPanel key={[companyId,staffId,user?.uid??"demo"].join("|")} load={loadMailApplications} onApply={applyMailApplication} onViewShift={viewMailApplicationShift} onClose={closeMailApplications} busy={applicationPending||openJobsRefreshing} hasAttempt={jobId=>applicationAttemptsRef.current.has(jobId)} feedback={message}/>:mailPanelError?<div className="empty" role="alert"><p>{mailPanelError}</p><button onClick={()=>void openMailApplications()}>もう一度開く</button></div>:<p role="status">メール応募画面を読み込んでいます…</p>}</div>}{acceptedApplicationJobId&&<p><button ref={applicationResultButtonRef} className="secondary" disabled={applicationPending} onClick={()=>{if(acceptedApplicationJob)void openShiftJob(acceptedApplicationJob,()=>navigate("shifts"));else{navigate("shifts");void refreshBusinessData(true);}}}>{acceptedApplicationJob?"応募したシフトを確認":"シフトを更新して応募結果を確認"}</button></p>}{!applicationPending&&Array.from(applicationAttemptsRef.current.keys()).some(id=>!myJobs.some(job=>job.id===id))&&<div className="empty application-unconfirmed" role="status"><p>応募結果が未確認の案件があります。募集一覧から消えていても、シフトで確定状況を確認してください。</p><button className="secondary" onClick={()=>{navigate("shifts");void refreshBusinessData(true);}} disabled={businessRefreshing}>シフトを更新して応募結果を確認</button></div>}{openJobsFallback??<><div className="open-job-search"><label htmlFor="open-job-query">日付や店舗で探す</label><div className="open-job-search-input"><input id="open-job-query" type="search" value={openJobQuery} onChange={event=>{setOpenJobQuery(event.target.value);setOpenJobPage(0);}} placeholder="日付・店舗・メーカー・地域" disabled={applicationPending} aria-describedby="open-job-search-help"/><button className="secondary" onClick={()=>{setOpenJobQuery("");setOpenJobPage(0);document.getElementById("open-job-query")?.focus();}} disabled={!openJobQuery||applicationPending}>検索を解除</button></div><p id="open-job-search-help">{hasMoreOpenJobs&&"下の「募集案件の続きを読み込む」で、検索できる案件を増やせます。"}</p><p role="status">読み込んだ{visibleOpenJobs.length}件のうち、{matchingOpenJobs.length}件が該当します。</p></div><div ref={openJobListRef} className="shift-card-list" role="region" tabIndex={-1} aria-label="募集案件の検索結果">{openJobPageControls}<div className="grid">{openJobPageSlice.rows.map(job=>{const expanded=expandedOpenJobId===job.id;return <article className="job open-job" key={job.id} aria-label={`${shiftDateLabel(job)} ${shiftTextLabel(job.storeName,"店舗確認中")}の募集案件`}><span className="date">{shiftDateLabel(job)}</span><h3>{shiftTextLabel(job.storeName,"店舗確認中")}</h3><p>{shiftTextLabel(job.makerName,"メーカー確認中")} / {shiftTextLabel(job.menuName,"業務確認中")}</p>{Boolean(job.menuConditions?.length)&&<p>勤務条件：{job.menuConditions!.join(" / ")}</p>}<p>{typeof job.workTime==="string"&&job.workTime.trim()?job.workTime:"勤務時間は確認中"}</p><strong aria-label="報酬">{jobPayLabel(job.basePay)}</strong>{expanded&&<dl className="job-details" id={`job-details-${job.id}`}><div><dt>実施日</dt><dd>{shiftDateLabel(job)}</dd></div><div><dt>勤務時間</dt><dd>{typeof job.workTime==="string"&&job.workTime.trim()?job.workTime:"確認中"}</dd></div>{job.storeAddress&&<div><dt>店舗住所</dt><dd>{shiftTextLabel(job.storeAddress,"確認中")}</dd></div>}{job.clientName&&<div><dt>依頼元</dt><dd>{shiftTextLabel(job.clientName,"確認中")}</dd></div>}</dl>}{applicationAttemptsRef.current.has(job.id)&&pendingApplicationJobId!==job.id&&<p className="application-unconfirmed" role="status" id={`application-result-${job.id}`}>この案件の応募結果は未確認です。シフトで確定状況を確認するか、下のボタンで応募結果を再確認してください。</p>}<div className="actions"><button className="secondary" aria-expanded={expanded} aria-controls={`job-details-${job.id}`} onClick={()=>setExpandedOpenJobId(current=>current===job.id?"":job.id)}>{expanded?"詳細を閉じる":"詳細を見る"}</button><button onClick={()=>void apply(job)} disabled={applicationPending||openJobsRefreshing} aria-describedby={applicationAttemptsRef.current.has(job.id)&&pendingApplicationJobId!==job.id?`application-result-${job.id}`:undefined}>{pendingApplicationJobId===job.id?"応募中…":applicationAttemptsRef.current.has(job.id)?"応募結果を再確認する":"この案件に応募する"}</button></div></article>})}{!!openJobQuery.trim()&&!matchingOpenJobs.length&&<p className="empty" role="status">読み込み済みの案件に一致するものがありません。検索語を変更するか、検索を解除してください。</p>}{!openJobQuery.trim()&&!visibleOpenJobs.length&&!hasMoreOpenJobs&&<EmptyAction title="現在募集中の案件はありません" body="新しい案件が公開されると、この画面に表示されます。ここからいつでも最新情報を確認できます。" action="最新情報を確認" onAction={()=>void refreshOpenJobs()} secondaryAction="ホームへ戻る" onSecondaryAction={()=>navigate("home")}/>}</div>{openJobPageControls}</div></>}{openJobsStatus==="ready"&&<><p role="status">{openJobsPageMessage}</p>{(hasMoreOpenJobs||openJobsPageMessage)&&<>{hasMoreOpenJobs&&<p>募集案件には続きがあります。100件ずつ追加できます。</p>}<button className="secondary" onClick={()=>{if(hasMoreOpenJobs)void loadMoreOpenJobs();}} disabled={applicationPending||openJobsRefreshing} aria-disabled={!hasMoreOpenJobs||applicationPending||openJobsRefreshing} aria-busy={openJobsRefreshing}>{openJobsRefreshing?"読み込み中…":hasMoreOpenJobs?"募集案件の続きを読み込む":"すべて読み込み済み"}</button></>}</>}</section>}
++    {view==="jobs"&&<section className="crew-vacancies" aria-busy={applicationPending||openJobsRefreshing||openJobsStatus==="loading"}><ApplicationHistory history={applicationHistory} buttonRef={applicationResultButtonRef}/><div className="section-heading"><h2 ref={jobsHeadingRef} tabIndex={-1}>募集中の案件</h2><button className="secondary" onClick={()=>void refreshOpenJobs()} disabled={applicationPending||openJobsRefreshing||openJobsStatus==="loading"} aria-busy={openJobsRefreshing}>{openJobsRefreshing?"更新中…":"募集案件を更新"}</button></div>{openWatchFailed&&<p role="alert">新しい募集を自動で表示できません。「募集案件を更新」を押してください。</p>}<p><button ref={mailButtonRef} className="secondary" aria-expanded={showMailApplications} aria-controls="mail-applications-panel" onClick={()=>{if(showMailApplications)closeMailApplications();else void openMailApplications();}} disabled={applicationPending}>{showMailApplications?"メール応募を閉じる":"メールからの応募を確認"}</button></p>{showMailApplications&&<div id="mail-applications-panel">{MailPanel?<MailPanel key={[companyId,staffId,user?.uid??"demo"].join("|")} load={loadMailApplications} onApply={applyMailApplication} onHistory={viewApplicationHistory} onClose={closeMailApplications} busy={applicationPending||openJobsRefreshing} hasAttempt={jobId=>applicationAttemptsRef.current.has(jobId)} feedback={message}/>:mailPanelError?<div className="empty" role="alert"><p>{mailPanelError}</p><button onClick={()=>void openMailApplications()}>もう一度開く</button></div>:<p role="status">メール応募画面を読み込んでいます…</p>}</div>}{!applicationPending&&Array.from(applicationAttemptsRef.current.keys()).some(id=>!myJobs.some(job=>job.id===id))&&<div className="empty application-unconfirmed" role="status"><p>応募結果が未確認の案件があります。募集一覧から消えていても、応募履歴をご確認ください。</p><button className="secondary" onClick={viewApplicationHistory} disabled={applicationHistory.busy}>応募履歴を確認</button></div>}{openJobsFallback??<><div className="open-job-search"><label htmlFor="open-job-query">日付や店舗で探す</label><div className="open-job-search-input"><input id="open-job-query" type="search" value={openJobQuery} onChange={event=>{setOpenJobQuery(event.target.value);setOpenJobPage(0);}} placeholder="日付・店舗・メーカー・地域" disabled={applicationPending} aria-describedby="open-job-search-help"/><button className="secondary" onClick={()=>{setOpenJobQuery("");setOpenJobPage(0);document.getElementById("open-job-query")?.focus();}} disabled={!openJobQuery||applicationPending}>検索を解除</button></div><p id="open-job-search-help">{hasMoreOpenJobs&&"下の「募集案件の続きを読み込む」で、検索できる案件を増やせます。"}</p><p role="status">読み込んだ{visibleOpenJobs.length}件のうち、{matchingOpenJobs.length}件が該当します。</p></div><div ref={openJobListRef} className="shift-card-list" role="region" tabIndex={-1} aria-label="募集案件の検索結果">{openJobPageControls}<div className="grid">{openJobPageSlice.rows.map(job=>{const expanded=expandedOpenJobId===job.id;return <article className="job open-job" key={job.id} aria-label={`${shiftDateLabel(job)} ${shiftTextLabel(job.storeName,"店舗確認中")}の募集案件`}><span className="date">{shiftDateLabel(job)}</span><h3>{shiftTextLabel(job.storeName,"店舗確認中")}</h3><p>{shiftTextLabel(job.makerName,"メーカー確認中")} / {shiftTextLabel(job.menuName,"業務確認中")}</p>{Boolean(job.menuConditions?.length)&&<p>勤務条件：{job.menuConditions!.join(" / ")}</p>}<p>{typeof job.workTime==="string"&&job.workTime.trim()?job.workTime:"勤務時間は確認中"}</p><strong aria-label="報酬">{jobPayLabel(job.basePay)}</strong>{expanded&&<dl className="job-details" id={`job-details-${job.id}`}><div><dt>実施日</dt><dd>{shiftDateLabel(job)}</dd></div><div><dt>勤務時間</dt><dd>{typeof job.workTime==="string"&&job.workTime.trim()?job.workTime:"確認中"}</dd></div>{job.storeAddress&&<div><dt>店舗住所</dt><dd>{shiftTextLabel(job.storeAddress,"確認中")}</dd></div>}{job.clientName&&<div><dt>依頼元</dt><dd>{shiftTextLabel(job.clientName,"確認中")}</dd></div>}</dl>}{applicationAttemptsRef.current.has(job.id)&&pendingApplicationJobId!==job.id&&<p className="application-unconfirmed" role="status" id={`application-result-${job.id}`}>この案件の応募結果は未確認です。応募履歴を確認するか、下のボタンで応募結果を再確認してください。</p>}<div className="actions"><button className="secondary" aria-expanded={expanded} aria-controls={`job-details-${job.id}`} onClick={()=>setExpandedOpenJobId(current=>current===job.id?"":job.id)}>{expanded?"詳細を閉じる":"詳細を見る"}</button><button onClick={()=>void apply(job)} disabled={applicationPending||openJobsRefreshing} aria-describedby={applicationAttemptsRef.current.has(job.id)&&pendingApplicationJobId!==job.id?`application-result-${job.id}`:undefined}>{pendingApplicationJobId===job.id?"応募中…":applicationAttemptsRef.current.has(job.id)?"応募結果を再確認する":"この案件に応募する"}</button></div></article>})}{!!openJobQuery.trim()&&!matchingOpenJobs.length&&<p className="empty" role="status">読み込み済みの案件に一致するものがありません。検索語を変更するか、検索を解除してください。</p>}{!openJobQuery.trim()&&!visibleOpenJobs.length&&!hasMoreOpenJobs&&<EmptyAction title="現在募集中の案件はありません" body="新しい案件が公開されると、この画面に表示されます。ここからいつでも最新情報を確認できます。" action="最新情報を確認" onAction={()=>void refreshOpenJobs()} secondaryAction="ホームへ戻る" onSecondaryAction={()=>navigate("home")}/>}</div>{openJobPageControls}</div></>}{openJobsStatus==="ready"&&<><p role="status">{openJobsPageMessage}</p>{(hasMoreOpenJobs||openJobsPageMessage)&&<>{hasMoreOpenJobs&&<p>募集案件には続きがあります。100件ずつ追加できます。</p>}<button className="secondary" onClick={()=>{if(hasMoreOpenJobs)void loadMoreOpenJobs();}} disabled={applicationPending||openJobsRefreshing} aria-disabled={!hasMoreOpenJobs||applicationPending||openJobsRefreshing} aria-busy={openJobsRefreshing}>{openJobsRefreshing?"読み込み中…":hasMoreOpenJobs?"募集案件の続きを読み込む":"すべて読み込み済み"}</button></>}</>}</section>}
+     {view==="shifts"&&<section>
+       <div className="section-heading"><h2 ref={shiftHeadingRef} tabIndex={-1}>自分のシフト</h2><button className="secondary" onClick={()=>void refreshBusinessData(true)} disabled={businessRefreshing||businessDataStatus==="loading"||submissionEditPending||applicationPending} aria-busy={businessRefreshing}>{businessRefreshing?"更新中…":"シフトを更新"}</button></div>
+-      <p className="muted">応募結果は「シフトを更新」を押し、日付と店舗をご確認ください。</p>
++      <p className="muted">応募結果は「応募履歴」でご確認ください。</p>
+       {firebaseConfigured&&companyId&&staffId&&user?.uid&&applicationAttemptsRef.current.size>0&&
+         <div className="section-heading"><p>この端末に受付確認できていない応募が{applicationAttemptsRef.current.size}件あります。</p>
+           <button className="secondary" onClick={()=>void checkApplicationReceipts()} disabled={applicationPending} aria-busy={receiptLookupPending}>{receiptLookupPending?"照会中…":"応募の受付を確認"}</button></div>}
+diff --git a/apps/staff/src/ApplicationHistory.tsx b/apps/staff/src/ApplicationHistory.tsx
+new file mode 100644
+index 0000000..f40d58b
+--- /dev/null
++++ b/apps/staff/src/ApplicationHistory.tsx
+@@ -0,0 +1,48 @@
++import {useEffect,useRef,useState,type Ref} from "react";
++import "./application-history.css";
++
++type Entry={id:string;jobId:string;dateKey:string;storeName:string;status:"pending"|"selected"|"closed"};
++const labels={pending:"応募中",selected:"勤務確定",closed:"募集終了"};
++const empty:Entry[]=[];
++
++export function useApplicationHistory(scope:string,visible:boolean,fetchItems:()=>Promise<Entry[]>){
++  const version=useRef(0);
++  const [state,set]=useState({scope:"",items:empty,busy:false,error:false});
++  const current=state.scope===scope?state:{scope,items:empty,busy:false,error:false};
++  async function reload(){
++    if(!scope||scope==="demo")return;
++    const ticket=++version.current;
++    set({...current,busy:true,error:false});
++    try{
++      const items=await fetchItems();
++      if(ticket===version.current)set({scope,items,busy:false,error:false});
++    }catch{
++      if(ticket===version.current)set({scope,items:empty,busy:false,error:true});
++    }
++  }
++  useEffect(()=>{
++    if(visible)void reload();
++    return ()=>{version.current++};
++  },[scope,visible]);
++  function demo(job:{id:string;dateKey:string;storeName:string}){
++    set({...current,items:[{id:job.id,jobId:job.id,dateKey:job.dateKey,storeName:job.storeName,status:"pending"},...current.items.filter(i=>i.jobId!==job.id)]});
++  }
++  return {...current,reload,demo};
++}
++
++export function ApplicationHistory({history,buttonRef}:{history:ReturnType<typeof useApplicationHistory>;buttonRef?:Ref<HTMLButtonElement>}){
++  const {items,error,busy,reload}=history;
++  return <section className="crew-history" aria-label="応募履歴" aria-busy={busy}>
++    <div className="section-heading"><h2>応募履歴</h2><button ref={buttonRef} className="secondary" disabled={busy} onClick={()=>void reload()}>履歴を更新</button></div>
++    <div aria-live="polite">
++      {error?<p role="alert">履歴を読み込めませんでした。「履歴を更新」を押してください。</p>:
++        !items.length?<p>{busy?"確認しています…":"まだ応募はありません。"}</p>:
++        items.map(item=><div className="history-entry" key={item.id}>
++          <div><time>{item.dateKey.replaceAll("-","/")}</time><strong>{item.storeName}</strong></div>
++          <span data-state={item.status}>{labels[item.status]}</span>
++          {item.status==="pending"&&<small>勤務はまだ確定していません。確定するとカレンダーに表示されます。</small>}
++          {item.status==="closed"&&<small>この案件の勤務予定はありません。</small>}
++        </div>)}
++    </div>
++  </section>;
++}
+diff --git a/apps/staff/src/MailApplicationsPanel.tsx b/apps/staff/src/MailApplicationsPanel.tsx
+index 583d5fe..d15075d 100644
+--- a/apps/staff/src/MailApplicationsPanel.tsx
++++ b/apps/staff/src/MailApplicationsPanel.tsx
+@@ -29,9 +29,9 @@ export function parseMailApplications(value:unknown):Page{
+   return {mode:data.mode as Page["mode"],items,nextCursor:data.nextCursor as string|null};
+ }
+
+-export default function MailApplicationsPanel({load,onApply,onViewShift,onClose,busy,hasAttempt,feedback}:{
++export default function MailApplicationsPanel({load,onApply,onHistory,onClose,busy,hasAttempt,feedback}:{
+   load:(cursor?:string)=>Promise<unknown>;onApply:(item:MailApplication)=>Promise<boolean>;
+-  onViewShift:(jobId:string)=>void;onClose:()=>void;busy:boolean;hasAttempt:(jobId:string)=>boolean;feedback:string;
++  onHistory:(jobId:string)=>void;onClose:()=>void;busy:boolean;hasAttempt:(jobId:string)=>boolean;feedback:string;
+ }){
+   const [page,setPage]=useState<Page>({mode:"app",items:[],nextCursor:null});
+   const [status,setStatus]=useState<"loading"|"ready"|"error">("loading");
+@@ -70,20 +70,20 @@ export default function MailApplicationsPanel({load,onApply,onViewShift,onClose,
+     try{
+       const ok=await onApply(item);
+       if(mounted.current){setAccepted(ok);if(ok)setPage(current=>({...current,items:current.items.map(row=>row.job.id===item.job.id?{...row,state:"assigned"}:row)}));}
+-    }catch{if(mounted.current)setError("応募結果を確認できません。再確認するか、シフトで現在の状況を確認してください。");}
++    }catch{if(mounted.current)setError("応募結果を確認できません。再確認するか、応募履歴を確認してください。");}
+     finally{applying.current=false;if(mounted.current)setPending("");}
+   }
+   const disabled=busy||Boolean(pending);
+   return <section className="mail-applications" aria-busy={disabled||status==="loading"} aria-label="メールからの応募">
+     <div className="section-heading"><h3 ref={heading} tabIndex={-1}>メールからの応募</h3>
+       <button className="secondary" onClick={onClose} disabled={disabled}>閉じる</button></div>
+-    <p>メールで申し込んだ案件を確認できます。内容を確認して応募してください。受付後は、シフトで担当の確認状況を確認できます。</p>
++    <p>メールで申し込んだ案件を確認できます。内容を確認して応募してください。受付後は、応募履歴で結果を確認できます。</p>
+     <div className="actions"><button className="secondary" onClick={()=>void refresh()} disabled={disabled||status==="loading"}>
+       {status==="loading"?"確認中…":"メール応募を更新"}</button></div>
+     {status==="loading"&&<p role="status">現在の応募状況を確認しています…</p>}
+     {error&&<div className="empty" role="alert"><p>{error}</p><p>取得済みの表示だけでは確定できません。更新してから確認してください。</p></div>}
+-    {lastAttempt&&<div className="empty" role="status"><p>{accepted?"応募を受け付けました。シフトで担当の確認状況を確認してください。":pending?"応募結果を確認しています。":attemptFeedback||feedback||"応募結果を確認できません。再確認するか、シフトで現在の状況を確認してください。"}</p>
+-      <button className="secondary" disabled={disabled} onClick={()=>onViewShift(lastAttempt)}>シフトで応募結果を確認</button></div>}
++    {lastAttempt&&<div className="empty" role="status"><p>{accepted?"応募を受け付けました。応募履歴で結果を確認してください。":pending?"応募結果を確認しています。":attemptFeedback||feedback||"応募結果を確認できません。再確認するか、応募履歴を確認してください。"}</p>
++      <button className="secondary" disabled={disabled} onClick={()=>onHistory(lastAttempt)}>応募履歴を確認</button></div>}
+     {status==="ready"&&page.mode==="not_configured"&&<p className="empty" role="status">メール応募の連携は準備中です。通常の募集案件から応募できます。</p>}
+     {status==="ready"&&page.mode==="legacy_mail"&&<p className="empty" role="status">メールでの応募は、現在のメール窓口で受け付けています。アプリへの切替後にここから確認できます。</p>}
+     {status==="ready"&&page.mode==="app"&&!page.items.length&&<p className="empty" role="status">確認待ちのメール応募はありません。</p>}
+@@ -97,7 +97,7 @@ export default function MailApplicationsPanel({load,onApply,onViewShift,onClose,
+         {item.job.storeAddress&&<p>{item.job.storeAddress}</p>}
+         <strong aria-label="報酬">{item.job.basePay===null?"報酬は確認中":item.job.basePay.toLocaleString("ja-JP")+"円"}</strong>
+         {item.state==="needs_review"?<p role="status">案件または本人情報が変更されています。管理者へ確認してください。</p>:
+-          item.state==="assigned"||confirmed?<><p role="status">アプリで応募を受付済みです。シフトで担当の確認状況を確認してください。</p><button className="secondary" disabled={disabled} onClick={()=>onViewShift(item.job.id)}>シフトを確認</button></>:
++          item.state==="assigned"||confirmed?<><p role="status">アプリで応募を受付済みです。応募履歴で結果を確認してください。</p><button className="secondary" disabled={disabled} onClick={()=>onHistory(item.job.id)}>応募履歴を確認</button></>:
+           <><p>日付・店舗・勤務条件を確認してから応募してください。</p><button disabled={disabled||status!=="ready"} onClick={()=>void apply(item)}>
+             {pending===item.id?"応募を確認中…":hasAttempt(item.job.id)?"前回の応募結果を再確認":"この内容で応募する"}</button></>}
+       </article>;
+diff --git a/apps/staff/src/application-history.css b/apps/staff/src/application-history.css
+new file mode 100644
+index 0000000..64f57f0
+--- /dev/null
++++ b/apps/staff/src/application-history.css
+@@ -0,0 +1,11 @@
++.crew-history{background:white;border:1px solid #e6dee1;border-radius:18px;padding:16px;margin-bottom:20px;color:#372f3c}
++.crew-history h2{margin:0;font-size:1.23rem}
++.crew-history .section-heading,.history-entry{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
++.history-entry{border-top:1px solid #ede6eb;margin-top:12px;padding-top:14px}
++.history-entry div{flex:1;min-width:8em;overflow-wrap:anywhere}
++.history-entry time,.history-entry small{color:#61576a;font-size:.9rem}
++.history-entry strong{display:block;font-size:1.08rem}
++.history-entry span{padding:5px 12px;border-radius:20px;font-weight:700;background:#eeedf2;color:#4b4555}
++.history-entry [data-state=pending]{background:#fff1cd;color:#734508}
++.history-entry [data-state=selected]{background:#def4ec;color:#15584a}
++.history-entry small{width:100%;line-height:1.6}
+diff --git a/apps/staff/src/job-list.ts b/apps/staff/src/job-list.ts
+index e0f056c..789fc0d 100644
+--- a/apps/staff/src/job-list.ts
++++ b/apps/staff/src/job-list.ts
+@@ -8,7 +8,7 @@ export function staffShiftVisible(job:ReservationJob):boolean{
+  // A past confirmation is preserved in data, but unresolved source/assignment
+  // evidence cannot be presented as a current confirmed calendar entry.
+  if(job.sourceMissing===true||job.assignmentUnresolved===true||job.mailIntakeReviewRequired===true||job.pendingSourceWrite===true||job.adminEditSheetWrite?.pending===true)return false;
+- return job.applicationUnconfirmed!==true||staffReservationConfirmed(job);
++ return job.applicationUnconfirmed!==true;
+ }
+ export function pendingAssignmentReason(job:ReservationJob&{caseListManualPending?:unknown}):string{
+  if(job.sourceMissing===true)return '原本または連携の確認が必要です。状態が確認できるまで、勤務予定には表示しません。';

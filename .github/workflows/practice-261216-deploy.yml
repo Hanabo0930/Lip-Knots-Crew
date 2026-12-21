@@ -40,7 +40,7 @@ jobs:
           CONFIRMATION: ${{ inputs.confirmation }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$FINISH_REVISION" == bootstrapsession-00001-juj ]]
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$FINISH_REVISION" == bootstrapsession-00002-hef ]]
           [[ "$CONFIRMATION" == 'DEPLOY_CREW_PRACTICE_261216' ]]
           [[ "$REVIEWED_SHA" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]

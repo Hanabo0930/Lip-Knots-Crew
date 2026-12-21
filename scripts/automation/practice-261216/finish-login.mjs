@@ -65,7 +65,8 @@ export function guard(env,account,{fn,svc,policy,list},phase,now){
   const row=policy.bindings?.[0];
   need(policy.bindings?.length===1 && row.role==='projects/'+project+'/roles/crewPracticeLoginEntry' &&
     row.members?.length===1 && row.members[0]==='serviceAccount:'+deployer &&
-    row.condition?.title==='crew-practice-entry-once','UNSAFE_GRANT');
+    /^[1-9][0-9]{0,18}$/.test(env.GITHUB_RUN_ID) &&
+    row.condition?.title==='crew-practice-entry-once-'+env.GITHUB_RUN_ID,'UNSAFE_GRANT');
   const stamp=/^request\.time < timestamp\('(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)'\)$/.exec(row.condition.expression);
   const left=stamp?Date.parse(stamp[1])-now:NaN;
   need(left>(before?900000:done?0:240000) && left<=55*60000,'WINDOW_CLOSED');
@@ -109,12 +110,26 @@ function rebuildLogin(){
   console.log('PRACTICE_REBUILD_RETURNED');
 }
 
+// 本人承認の後、専用の許可が反映されるまでだけ待つ。内容と期限は直後の guard で再取得して照合する。
+export async function waitForEntry(readPolicy,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=Date.now){
+  const deadline=now()+120000;
+  for(let i=0;i<16 && now()<deadline;i++){
+    const policy=readPolicy();
+    need(policy && typeof policy==='object' && !Array.isArray(policy) &&
+      (policy.bindings===undefined || Array.isArray(policy.bindings)),'INVALID_POLICY');
+    if(policy.bindings?.length && now()<deadline) return;
+    if(i<15 && now()<deadline) await pause(Math.min(8000,deadline-now()));
+  }
+  throw Error('ENTRY_TIMEOUT');
+}
+
 async function main(){
   checkRequest(process.env);
   const call=(args,timeout=15000)=>execFileSync('gcloud',args,{
     encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout}).trim();
   const account=call(['auth','list','--filter=status:ACTIVE','--format=value(account)']);
   need(account===deployer,'WRONG_ACCOUNT');
+  const readPolicy=()=>JSON.parse(call(['run','services','get-iam-policy',name,...flags,'--format=json']));
   const read=async()=>{
     const token=call(['auth','print-access-token','--quiet']);
     const get=async url=>{
@@ -126,10 +141,11 @@ async function main(){
     const root='cloudfunctions.googleapis.com/v2/'+location+'/functions';
     const list=await get(root+'?pageSize=2&fields=functions(name),nextPageToken,unreachable');
     const fn=await get(root+'/bootstrapSession?fields=name,state,environment,eventTrigger,buildConfig(entryPoint,build,runtime,serviceAccount),serviceConfig(service,serviceAccountEmail,revision,environmentVariables,availableMemory,secretEnvironmentVariables,secretVolumes)');
-    const policy=JSON.parse(call(['run','services','get-iam-policy',name,...flags,'--format=json']));
+    const policy=readPolicy();
     const svc=await get('run.googleapis.com/v2/'+service);
     return {list,fn,svc,policy};
   };
+  await waitForEntry(readPolicy);
   await finish(process.env,account,read,args=>call(args,180000),rebuildLogin);
 }
 if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){

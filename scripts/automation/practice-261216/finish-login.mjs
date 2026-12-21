@@ -1,7 +1,4 @@
-// 作成済みの練習用ログイン1件を正式版から再構築し、同じ承認の中で入口を設定する。
-import {readFileSync,writeFileSync,realpathSync,readdirSync} from 'node:fs';
-import {resolve} from 'node:path';
-import {checkDirectory} from './settings.mjs';
+// 新練習で組立済みのログイン第2版だけを照合し、設定を完了する。
 import {checkRequest, initialSettings} from './verify.mjs';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
@@ -16,12 +13,12 @@ const flags=['--project',project,'--region',region,'--quiet'];
 const digest=raw=>createHash('sha256').update(raw).digest('hex');
 function need(condition,why){ if(!condition) throw Error(why); }
 export function guard(env,account,{fn,svc,policy,list},phase,now){
-  need(['before','rebuilt','done'].includes(phase),'BAD_PHASE');
+  need(['before','done'].includes(phase),'BAD_PHASE');
   const done=phase==='done', before=phase==='before';
   checkRequest(env);
   const rev=fn.serviceConfig.revision;
   need(env.GITHUB_RUN_ATTEMPT==='1' && env.GITHUB_ACTIONS==='true' &&
-    env.FINISH_REVISION==='bootstrapsession-00001-juj' && account===deployer,'WRONG_WINDOW');
+    env.FINISH_REVISION==='bootstrapsession-00002-hef' && account===deployer,'WRONG_WINDOW');
   const f=location+'/functions/bootstrapSession';
   need(list.functions?.length===1 && list.functions[0].name===f &&
     !list.nextPageToken && !list.unreachable?.length,'NOT_SOLE_FUNCTION');
@@ -36,16 +33,9 @@ export function guard(env,account,{fn,svc,policy,list},phase,now){
     !svc.template.volumes?.length,'SERVICE_CHANGED');
   const build=fn.buildConfig.build, image=containers[0].image;
   const generation=Number(svc.generation);
-  if(before){
-    need(rev===env.FINISH_REVISION && generation===1 && digest([build,image].join('\n'))==='8ba1e8fc2bc887090a5d407648c575df7c70ee8f4ed9501734f565b141adf15d','SOURCE_CHANGED');
-  }else{
-    const prefix=region+'-docker.pkg.dev/'+project+'/gcf-artifacts/lip--knots--crew--practice--261216__asia--northeast1__bootstrap_session';
-    const parts=build.split('/');
-    need(parts.slice(0,-1).join('/')==='projects/2970298734/locations/'+region+'/builds' &&
-      /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(parts.at(-1)) && /^bootstrapsession-00002-[a-z0-9]+$/.test(rev) &&
-      image.startsWith(prefix) && /^(?::version_[1-9][0-9]*|@sha256:[a-f0-9]{64})$/.test(image.slice(prefix.length)) &&
-      Number.isSafeInteger(generation) && generation>1,'REBUILD_NOT_VERIFIED');
-  }
+  // 同じタグが再利用されるため、版・組立番号・反映元の組合せを固定する。
+  need(rev===env.FINISH_REVISION && generation===(done?3:2) &&
+    digest([build,image,rev].join('\n'))==='a4ec12f717cdf7a4164a1fee3993f8d2f345bbf6edbf252c4d2867324da025e6','SOURCE_CHANGED');
   need(!svc.reconciling && !svc.deleteTime &&
     String(svc.generation)===String(svc.observedGeneration) &&
     svc.latestReadyRevision===service+'/revisions/'+rev &&
@@ -66,48 +56,21 @@ export function guard(env,account,{fn,svc,policy,list},phase,now){
   need(policy.bindings?.length===1 && row.role==='projects/'+project+'/roles/crewPracticeLoginEntry' &&
     row.members?.length===1 && row.members[0]==='serviceAccount:'+deployer &&
     /^[1-9][0-9]{0,18}$/.test(env.GITHUB_RUN_ID) &&
+    row.condition?.description==='verified:2e8ffeb37feb3dfbbc4e8a416754bd9fe2ae4364e198fb12232bde161c4c9b8b' &&
     row.condition?.title==='crew-practice-entry-once-'+env.GITHUB_RUN_ID,'UNSAFE_GRANT');
   const stamp=/^request\.time < timestamp\('(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)'\)$/.exec(row.condition.expression);
   const left=stamp?Date.parse(stamp[1])-now:NaN;
-  need(left>(before?900000:done?0:240000) && left<=55*60000,'WINDOW_CLOSED');
+  need(left>(before?900000:0) && left<=55*60000,'WINDOW_CLOSED');
   return {rev,build,image,generation,expiry:stamp[1]};
 }
-export async function finish(env,account,read,apply,rebuild){
+export async function finish(env,account,read,apply){
   const previous=guard(env,account,await read(),'before',Date.now());
-  await rebuild();
-  const current=guard(env,account,await read(),'rebuilt',Date.now());
-  need(current.build!==previous.build && current.image!==previous.image && current.expiry===previous.expiry,'STALE_BUILD_OR_GRANT');
+  console.log('PRACTICE_PINNED_LOGIN_CHECKED');
   await apply(['run','services','update',name,'--no-invoker-iam-check',...flags]);
+  console.log('PRACTICE_ENTRY_UPDATE_RETURNED');
   const final=guard(env,account,await read(),'done',Date.now());
-  need(['rev','build','image','expiry'].every(k=>final[k]===current[k]) &&
-    final.generation===current.generation+1,'UNEXPECTED_POST_UPDATE');
-}
-
-// 組立済みの隔離コピーに限定。CLIから一般公開の権限は追加しない。
-export function prepareLogin(){
-  const dir=resolve('functions');
-  need(realpathSync(dir)===dir && !readdirSync(dir).some(n=>/^\.env(?:\.|$)/i.test(n)),'UNEXPECTED_ENV');
-  need(digest(readFileSync('functions/src/index.ts'))==='5973a6c915231c92d8d62c8d29f902e1eac2464ae04c833760da073fe927b751','ENTRY_CHANGED');
-  const tool='scripts/automation/run-staging-firebase-deploy.cjs';
-  const src=readFileSync(tool,'utf8');
-  need(digest(src)==='194d880b96c951d84a375173b9f9bf61376570abdb949af854997c70b378d4c2','RUNNER_CHANGED');
-  const marker='  installInvokerAdapter(run, plan);';
-  need(src.split(marker).length===2,'ADAPTER_CHANGED');
-  const runner='scripts/automation/practice-login-only.cjs';
-  writeFileSync(runner,src.replace(marker,marker+`
-  if(plan.functions.length!==1 || plan.functions[0]!=='bootstrapSession' ||
-     typeof run.setInvokerUpdate!=='function')throw Error('LOGIN_ONLY');
-  run.setInvokerUpdate=run.setInvokerCreate;`),{flag:'wx',mode:0o600});
-  writeFileSync(resolve(dir,'.env.'+project),initialSettings(),{flag:'wx',mode:0o600});
-  checkDirectory(process.cwd());
-  return runner;
-}
-function rebuildLogin(){
-  const runner=prepareLogin();
-  console.log('PRACTICE_REBUILD_LOGIN_ONLY');
-  execFileSync('npx',['--yes','--package=firebase-tools@15.24.0','--','node',runner],{
-    env:{...process.env,LKC_SOURCE_DIRECTORY:process.cwd()},timeout:540000,stdio:['ignore','ignore','ignore']});
-  console.log('PRACTICE_REBUILD_RETURNED');
+  need(['rev','build','image','expiry'].every(k=>final[k]===previous[k]) &&
+    final.generation===previous.generation+1,'UNEXPECTED_POST_UPDATE');
 }
 
 // 本人承認の後、専用の許可が反映されるまでだけ待つ。内容と期限は直後の guard で再取得して照合する。
@@ -146,7 +109,7 @@ async function main(){
     return {list,fn,svc,policy};
   };
   await waitForEntry(readPolicy);
-  await finish(process.env,account,read,args=>call(args,180000),rebuildLogin);
+  await finish(process.env,account,read,args=>call(args,180000));
 }
 if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){
   try {await main(); console.log('PRACTICE_LOGIN_ENTRY_VERIFIED');}

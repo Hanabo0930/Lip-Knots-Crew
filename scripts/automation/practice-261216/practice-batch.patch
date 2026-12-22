@@ -1,0 +1,773 @@
+diff --git a/functions/src/case-list-firebase-owner.ts b/functions/src/case-list-firebase-owner.ts
+index 0130201..6d8bc81 100644
+--- a/functions/src/case-list-firebase-owner.ts
++++ b/functions/src/case-list-firebase-owner.ts
+@@ -12,7 +12,7 @@ export type FirebaseOwnerPorts = {
+   verifyFirebaseIdentity(token: string, checkRevoked: true): Promise<Data>;
+   readFirebaseUserByGoogleSubject(subject: string): Promise<Data>;
+ };
+-const PROJECT = "lip-knots-crew-staging", ID = /^[A-Za-z0-9_-]{1,200}$/;
++const PROJECT = "lip-knots-crew-practice-261216", ID = /^[A-Za-z0-9_-]{1,200}$/;
+ const email = (value: unknown) => typeof value === "string" ? value.trim().toLowerCase() : "";
+ const seconds = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+ const object = (value: unknown): value is Data => !!value && typeof value === "object" && !Array.isArray(value);
+diff --git a/functions/src/case-list-gas-handoff.ts b/functions/src/case-list-gas-handoff.ts
+index ecd406c..49d66c8 100644
+--- a/functions/src/case-list-gas-handoff.ts
++++ b/functions/src/case-list-gas-handoff.ts
+@@ -47,7 +47,7 @@ export function createGasIdentityRuntimePorts(): Ports {
+       const mfaState = await readFirebaseMfaState(user, subject, async () => {
+         mfaReader ??= makeMfaReader();
+         return mfaReader.request({
+-          url: "https://identitytoolkit.googleapis.com/v1/projects/lip-knots-crew-staging/accounts:lookup",
++          url: "https://identitytoolkit.googleapis.com/v1/projects/lip-knots-crew-practice-261216/accounts:lookup",
+           method: "POST", data: { localId: [user.uid] }, params: { fields: MFA_LOOKUP_FIELDS },
+           timeout: 5000, retry: false,
+         });
+diff --git a/functions/src/case-list-monthly-worker.ts b/functions/src/case-list-monthly-worker.ts
+index f263368..349131a 100644
+--- a/functions/src/case-list-monthly-worker.ts
++++ b/functions/src/case-list-monthly-worker.ts
+@@ -1,3 +1,4 @@
++import { practiceWriteScope } from "./practice-write-scope";
+ import { createHash, randomUUID } from "node:crypto";
+ import { FieldPath, FieldValue, Timestamp } from "firebase-admin/firestore";
+ import { google } from "googleapis";
+@@ -364,8 +365,17 @@ async function runCaseListMonthlyAssignment(queueRef: Ref, owner?: { actorUid: s
+   if (!ID.test(initial.companyId ?? "") || !ID.test(initial.jobId ?? "")) return { status: "QUEUE_IDENTITY_INVALID" };
+   const configRef = db.collection("sheetImportConfigs").doc(initial.companyId), config = (await configRef.get()).data();
+   if (!config || config.companyId !== initial.companyId || config.caseListEnabled !== true || (!owner && config.caseListAssignmentsEnabled !== true)) return { status: "CASE_LIST_WRITER_DISABLED" };
++  if (!practiceWriteScope(initial.companyId, initial.jobId, config.spreadsheetId)) return { status: "PRACTICE_TARGET_REQUIRED" };
+   if (!(await getProductionOperationalState(initial.companyId)).operational) return { status: "GLOBAL_OPERATION_STOPPED" };
+ 
++  // 案件リストへの記入を読み戻した後、本人が確定した応募と同一であることを再照合する。
++  if(!owner && initial.ownerSelectionPending===true){
++    const id=initial.ownerApplicationId,key=initial.caseListPhase?.continuationHash;
++    need(HASH.test(id??"") && HASH.test(key??""),"OWNER_APPLICATION_REQUIRED");
++    const choice=(await db.collection("crewJobApplications").doc(id).get()).data();
++    need(choice && ID.test(choice.selectedBy??""),"OWNER_APPLICATION_REQUIRED");
++    return recordOwnerChoice(queueRef,choice.selectedBy,initial.companyId,key,id);
++  }
+   const claimToken = randomUUID(), operationRef = db.collection("caseListMonthlyOperations").doc(sha256(initial.companyId + "|" + queueRef.id));
+   const syncLockRef = db.collection("caseListSyncLocks").doc(initial.companyId), jobRef = db.collection("jobs").doc(initial.jobId);
+   const approvalRef = db.collection("caseListApprovals").doc(initial.jobId);
+@@ -386,6 +396,15 @@ async function runCaseListMonthlyAssignment(queueRef: Ref, owner?: { actorUid: s
+     const staff = staffSnap.data(), dayLock = daySnap.data(), identity = identitySnap.data();
+     need(staff && dayLock && (!identitySnap.exists || identity?.active === true && identity.companyId === queue.companyId && (isManual(object(queue.caseListAssignment)) || identity.staffId === queue.actorStaffId)), "ACTOR_IDENTITY_REVOKED");
+     const checked = assertCaseListMonthlyAuthority(queueRef.id, queue, job, staff, dayLock, currentConfig, approval, !!owner);
++    need(practiceWriteScope(queue.companyId, queue.jobId, checked.spreadsheetId), "PRACTICE_TARGET_REQUIRED");
++    need(identity?.active === true && !isManual(checked.assignment) && HASH.test(queue.ownerApplicationId ?? "") &&
++      queue.ownerApplicationId === initial!.ownerApplicationId, "OWNER_APPLICATION_REQUIRED");
++    const selected = (await tx.get(db.collection("crewJobApplications").doc(queue.ownerApplicationId))).data();
++    need(selected?.status === "selected" && selected.clientNameUpConfirmed === true && ID.test(selected.selectedBy ?? "") &&
++      selected.companyId === queue.companyId && selected.jobId === queue.jobId && selected.queueId === queueRef.id &&
++      selected.staffId === queue.actorStaffId && selected.uid === queue.actorUid && selected.dateKey === queue.dateKey &&
++      selected.sourceRevision === checked.assignment.sourceRevision && selected.revision === checked.assignment.expectedJobRevision &&
++      selected.staffName === checked.assignment.staffName && selected.storeName === job.storeName, "OWNER_APPLICATION_CHANGED");
+     if (!owner && !isManual(checked.assignment) && String(queue.caseListPhase?.phase ?? 'SOURCE_PREPARE').startsWith('SOURCE_')) assertStaffApplicationCheck(queue,job,staff,queueRef.id);
+     if (requireClaim) {
+       const lease = leaseSnap.data(), operation = operationSnap.data();
+@@ -594,15 +613,16 @@ async function runCaseListMonthlyAssignment(queueRef: Ref, owner?: { actorUid: s
+             tx.update(jobRef,{staffReservation,updatedAt:now});
+             if(notificationRef&&!previousNotification?.exists)tx.set(notificationRef,(require('./notification-core') as typeof import('./notification-core')).queueDocumentData({companyId:appCheck.companyId,targetStaffId:appCheck.staffId,title:'勤務枠を確保しました',body:`${current.assignment.dateKey} ${String(current.job.storeName??'')} / カレンダーに予定を表示しました。`,route:`/shifts/${current.queue.jobId}`,category:'staff_reservation_confirmed',data:{jobId:current.queue.jobId,staffReservationProofHash:proofHash},dedupeKey:`${queueRef.id}_reservation_confirmed`}));
+           }
+-          const waitForOwner = next === "MONTHLY_PREPARE";
+-          tx.set(queueRef, { status: waitForOwner ? "blocked" : "pending", caseListPhase: phaseData, retryAt: null, writeVerificationRequired: false,
++          const useChoice = next === "MONTHLY_PREPARE" && !!current.queue.ownerApplicationId;
++          const waitForOwner = next === "MONTHLY_PREPARE" && !useChoice;
++          tx.set(queueRef, { status: waitForOwner ? "blocked" : "pending", ...(useChoice ? {ownerSelectionPending:true}:{}), caseListPhase: phaseData, retryAt: null, writeVerificationRequired: false,
+             errorType: waitForOwner ? "owner_transfer_required" : FieldValue.delete(),
+             errorMessage: waitForOwner ? "担当名を案件リストへ反映しました。クライアントへのネームアップ後、対象を選択してシフト表への移行を実行してください。" : FieldValue.delete(),
+             caseListMonthlyReason: waitForOwner ? "OWNER_TRANSFER_SELECTION_REQUIRED" : FieldValue.delete(), updatedAt: now }, { merge: true });
+           tx.set(operationRef, { ...nextOperation, budget: { phase, snapshotReads, nativeBatches, elapsedMs: Math.max(0, Date.now() - invocationStartedAt) }, updatedAt: now }, { merge: true });
+           tx.delete(syncLockRef);
+         });
+-        return { status: next === "MONTHLY_PREPARE" ? "OWNER_TRANSFER_SELECTION_REQUIRED" : "KNOWN_PHASE_READY", completedPhase: phase, nextPhase: next, snapshotReads, nativeBatches };
++        return { status: next === "MONTHLY_PREPARE" && !initial.ownerApplicationId ? "OWNER_TRANSFER_SELECTION_REQUIRED" : "KNOWN_PHASE_READY", completedPhase: phase, nextPhase: next, snapshotReads, nativeBatches };
+       }
+     }
+     if (!["MONTHLY_READBACK_VERIFIED", "NO_OP_ALREADY_ACCEPTED"].includes(result.status) || !result.ack) { await hold(result.reason ?? result.status); return { ...result, snapshotReads, nativeBatches }; }
+@@ -647,14 +667,19 @@ async function runCaseListMonthlyAssignment(queueRef: Ref, owner?: { actorUid: s
+ export async function selectCaseListMonthlyTransfer(queueRef: Ref, actorUid: string, token: Data, reviewKey: string, clientNameUpConfirmed: boolean): Promise<Data> {
+   assertExecutive(token, process.env.EXECUTIVE_APPROVER_EMAILS ?? "");
+   need(ID.test(actorUid) && (token.uid ?? token.sub) === actorUid && HASH.test(reviewKey) && clientNameUpConfirmed === true, "OWNER_TRANSFER_CONFIRMATION_REQUIRED");
++  return recordOwnerChoice(queueRef,actorUid,token.companyId,reviewKey);
++}
++
++async function recordOwnerChoice(queueRef:Ref,actorUid:string,companyId:string,reviewKey:string,applicationId?:string):Promise<Data>{
+   const initial = (await queueRef.get()).data();
+-  need(initial?.operation === "case_list.assign" && initial.companyId === token.companyId, "OWNER_TRANSFER_COMPANY_MISMATCH");
++  need(initial?.operation === "case_list.assign" && initial.companyId === companyId, "OWNER_TRANSFER_COMPANY_MISMATCH");
+   need((await getProductionOperationalState(initial.companyId)).operational, "GLOBAL_OPERATION_STOPPED");
+   const a = object(initial.caseListAssignment) as Assignment;
+   const operationRef = db.collection("caseListMonthlyOperations").doc(sha256(initial.companyId + "|" + queueRef.id));
+   const configRef = db.collection("sheetImportConfigs").doc(initial.companyId), config = (await configRef.get()).data();
+   need(config && config.companyId === initial.companyId, "OWNER_TRANSFER_CONFIG_REQUIRED");
+   const spreadsheetId = configuredCaseListSource(config.spreadsheetId).spreadsheetId;
++  need(practiceWriteScope(initial.companyId, initial.jobId, spreadsheetId), "PRACTICE_TARGET_REQUIRED");
+   const snapshot = await readCaseListMonthlySnapshot(initial.companyId, a.sourceCaseId, { resolveStaff: await loadResolver(initial.companyId) });
+   need(snapshot.spreadsheetId === spreadsheetId && snapshot.catalog, "OWNER_TRANSFER_SOURCE_REQUIRED");
+   const row = snapshot.source.rows.find(row => row.caseId === a.sourceCaseId);
+@@ -668,7 +693,7 @@ export async function selectCaseListMonthlyTransfer(queueRef: Ref, actorUid: str
+       tx.get(db.collection("caseListApprovals").doc(initial.jobId)), tx.get(operationRef), tx.get(db.collection("caseListSyncLocks").doc(initial.companyId)),
+     ]);
+     const queue = queueSnap.data(), job = jobSnap.data(), currentConfig = configSnap.data(), approval = approvalSnap.data(), operation = operationSnap.data();
+-    need(queue && job && currentConfig && approval && operation && queue.companyId === token.companyId && fingerprint(queue) === fingerprint(initial), "OWNER_TRANSFER_CHANGED");
++    need(queue && job && currentConfig && approval && operation && queue.companyId === companyId && fingerprint(queue) === fingerprint(initial), "OWNER_TRANSFER_CHANGED");
+     const prior = object(operation.ownerTransferSelection);
+     if (prior.schema === "LK_OWNER_MONTHLY_TRANSFER_V1" && prior.reviewKey === reviewKey && prior.selectedBy === actorUid && prior.queueFingerprint === fingerprint(queue) &&
+       prior.operationId === queueRef.id && prior.caseId === a.sourceCaseId && prior.selected === true && prior.clientNameUpConfirmed === true && prior.sourceControlHeader === sourceControlHeader &&
+@@ -681,7 +706,18 @@ export async function selectCaseListMonthlyTransfer(queueRef: Ref, actorUid: str
+     need(staff && day && (!identitySnap.exists || identity?.active === true && identity.companyId === queue.companyId && identity.staffId === queue.actorStaffId), "ACTOR_IDENTITY_REVOKED");
+     const trusted = assertCaseListMonthlyAuthority(queueRef.id, queue, job, staff, day, currentConfig, approval);
+     need(trusted.spreadsheetId === spreadsheetId && !(leaseSnap.data()?.activeUntil instanceof Timestamp && leaseSnap.data()!.activeUntil.toMillis() > Date.now()), "OWNER_TRANSFER_LEASE_ACTIVE");
+-    need(queue.status === "blocked" && queue.errorType === "owner_transfer_required" && queue.caseListPhase?.phase === "MONTHLY_PREPARE" && queue.caseListPhase.continuationHash === reviewKey, "OWNER_TRANSFER_REVIEW_CHANGED");
++    need(queue.caseListPhase?.phase === "MONTHLY_PREPARE" && queue.caseListPhase.continuationHash === reviewKey, "OWNER_TRANSFER_REVIEW_CHANGED");
++    if(applicationId){
++      const choice=(await tx.get(db.collection("crewJobApplications").doc(applicationId))).data();
++      need(queue.status==="pending" && queue.ownerSelectionPending===true && queue.ownerApplicationId===applicationId &&
++        choice?.status==="selected" && choice.clientNameUpConfirmed===true && choice.selectedBy===actorUid &&
++        choice.companyId===companyId && choice.jobId===queue.jobId && choice.queueId===queueRef.id &&
++        choice.staffId===queue.actorStaffId && choice.uid===queue.actorUid && choice.sourceRevision===a.sourceRevision &&
++        choice.dateKey===a.dateKey && choice.staffName===a.staffName && choice.revision===a.expectedJobRevision,
++        "OWNER_APPLICATION_SELECTION_CHANGED");
++    }else{
++      need(!queue.ownerApplicationId && queue.status==="blocked" && queue.errorType==="owner_transfer_required","OWNER_TRANSFER_REVIEW_CHANGED");
++    }
+     const records = await continuationRecords(tx, operationRef);
+     assertKnownCaseListContinuation(queueRef.id, queue, operation, records, spreadsheetId);
+     need(!records.INTENT && !records.MONTHLY_WRITE_STARTED && !records.ACCEPTED, "OWNER_TRANSFER_ALREADY_STARTED");
+@@ -692,7 +728,7 @@ export async function selectCaseListMonthlyTransfer(queueRef: Ref, actorUid: str
+       selected: true, clientNameUpConfirmed: true, sourceControlHeader, selectedBy: actorUid, selectedAt: Date.now(), reviewKey,
+       queueFingerprint: fingerprint(queue), assignmentHash: source.assignmentHash, sourceContentHash: selectedContentHash, sourceRevision: selectedCatalog.sourceRevision };
+     tx.set(operationRef, { ownerTransferSelection: selection, updatedAt: Timestamp.now() }, { merge: true });
+-    tx.set(queueRef, { status: "pending", retryAt: null, errorType: FieldValue.delete(), errorMessage: FieldValue.delete(), caseListMonthlyReason: FieldValue.delete(), updatedAt: Timestamp.now() }, { merge: true });
++    tx.set(queueRef, { status: "pending", ownerSelectionPending:FieldValue.delete(), retryAt: null, errorType: FieldValue.delete(), errorMessage: FieldValue.delete(), caseListMonthlyReason: FieldValue.delete(), updatedAt: Timestamp.now() }, { merge: true });
+     tx.set(auditRef, { companyId: queue.companyId, actorUid, action: "case-list.monthly.select", queueId: queueRef.id, caseId: a.sourceCaseId, clientNameUpConfirmed: true, reviewKey, createdAt: Timestamp.now() });
+     return { status: "OWNER_TRANSFER_SELECTED", selected: true, nativeBatches: 0 };
+   });
+diff --git a/functions/src/case-list-publication-worker.ts b/functions/src/case-list-publication-worker.ts
+index 6a2a9b5..9d1feaf 100644
+--- a/functions/src/case-list-publication-worker.ts
++++ b/functions/src/case-list-publication-worker.ts
+@@ -1,3 +1,4 @@
++import { practiceWriteScope } from "./practice-write-scope";
+ import { createHash, randomUUID } from "node:crypto";
+ import { FieldValue, Timestamp } from "firebase-admin/firestore";
+ import { google } from "googleapis";
+@@ -75,6 +76,7 @@ export async function processCaseListPublication(queueRef: Ref, claimedQueue?: D
+     need(Object.keys(queue.updates ?? {}).length === 0 && Object.keys(queue.expected ?? {}).length === 0 && Object.keys(queue.styles ?? {}).length === 0 && queue.idempotencyKey === `case_list.publish:${queue.jobId}:${capture.requestKey}`, "PUBLICATION_NATIVE_REQUEST_CHANGED");
+     need(config.companyId === capture.companyId && config.caseListEnabled === true && config.caseListAssignmentsEnabled === true && mapping.enabled === true, "PUBLICATION_WRITER_DISABLED");
+     const spreadsheetId = configuredCaseListSource(config.spreadsheetId).spreadsheetId;
++    need(practiceWriteScope(capture.companyId, capture.jobId, spreadsheetId), "PRACTICE_TARGET_REQUIRED");
+     need(mapping.spreadsheetId === spreadsheetId && job.companyId === capture.companyId && job.caseId === capture.caseId && canonical(job.caseListSource) === canonical(capture.source) && job.revision === capture.queuedJobRevision &&
+       job.status === "draft" && job.cancelled !== true && job.publishable === false && job.recruitmentStopped === true && job.sourceReady === false && !job.assignedStaffId && !job.assignedStaffName && !job.sheetRef && !job.caseListManualPending && !job.assignmentSheetWrite &&
+       job.sourceMissing !== true && job.assignmentUnresolved !== true && job.applicationUnconfirmed !== true && job.adminEditSheetWrite?.pending !== true && job.cancellationSheetWrite?.sourceAckPending !== true &&
+diff --git a/functions/src/group-1.ts b/functions/src/group-1.ts
+new file mode 100644
+index 0000000..1f19a9f
+--- /dev/null
++++ b/functions/src/group-1.ts
+@@ -0,0 +1,12 @@
++import { setGlobalOptions } from "firebase-functions/v2";
++
++setGlobalOptions({ region: "asia-northeast1", maxInstances: 20 });
++export { previewStaffImport } from "./staff-import";
++export { syncStaffDirectoryReadOnly } from "./staff-import";
++export { previewShiftImport } from "./shift-import";
++export { syncShiftSheetsReadOnly } from "./shift-import";
++export { requestStaffLoginLink } from "./login-links";
++export { loginGateway } from "./login-links";
++export { registerDeviceSession } from "./devices";
++export { heartbeatDeviceSession } from "./devices";
++export { getMyTasks } from "./staff-tasks";
+diff --git a/functions/src/group-2.ts b/functions/src/group-2.ts
+new file mode 100644
+index 0000000..4afd18b
+--- /dev/null
++++ b/functions/src/group-2.ts
+@@ -0,0 +1,8 @@
++import { setGlobalOptions } from "firebase-functions/v2";
++
++setGlobalOptions({ region: "asia-northeast1", maxInstances: 20 });
++export { updateJobPublication } from "./job-management";
++export { applyToJob } from "./jobs";
++export { listJobApplications } from "./jobs";
++export { confirmJobApplicant } from "./jobs";
++export { processSafeSheetWrite } from "./safe-sheet-writes";
+diff --git a/functions/src/group-3.ts b/functions/src/group-3.ts
+new file mode 100644
+index 0000000..2db2083
+--- /dev/null
++++ b/functions/src/group-3.ts
+@@ -0,0 +1,12 @@
++import { setGlobalOptions } from "firebase-functions/v2";
++
++setGlobalOptions({ region: "asia-northeast1", maxInstances: 20 });
++export { createUploadSession } from "./uploads";
++export { finalizeStagedUpload } from "./uploads";
++export { getSubmissionProcessingStatus } from "./submission-files";
++export { getSubmissionTimeline } from "./submission-files";
++export { driveFilePreview } from "./submission-files";
++export { createResubmissionRequest } from "./resubmissions";
++export { getAdminResubmissionRequests } from "./resubmissions";
++export { getResubmissionComparison } from "./submission-files";
++export { completeResubmissionRequest } from "./resubmissions";
+diff --git a/functions/src/jobs.ts b/functions/src/jobs.ts
+index 1b260d0..2b168a6 100644
+--- a/functions/src/jobs.ts
++++ b/functions/src/jobs.ts
+@@ -1,3 +1,5 @@
++import {createHash} from "node:crypto";
++import {assertExecutive} from "./case-list-source-core";
+ import { onCall, HttpsError } from "firebase-functions/v2/https";
+ import { assertAcknowledgedCancellationCanChange, cancelledRecruitmentState } from "./cancellation-history-retention-core";
+ import { FieldValue, Timestamp } from "firebase-admin/firestore";
+@@ -25,8 +27,8 @@ const caseListSourceModule = (): typeof import("./case-list-source") => require(
+ type CaseListPublicationCheck = Awaited<ReturnType<(typeof import("./case-list-source"))["readCaseListPublication"]>>;
+ 
+ const ApplySchema = z.object({
+-  jobId: z.string().min(1),
+-  requestId: z.string().min(8).max(120),
++  jobId: z.string().min(1).regex(/^[^/]+$/),
++  requestId: z.string().min(8).max(120).regex(/^[^/]+$/),
+   expectedJobRevision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+   expectedSourceRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+   mailApplicationId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+@@ -46,13 +48,89 @@ export const applyToJob = onCall(async (request) => {
+   await assertProductionOperational(companyId);
+   const staffId = staffFromClaims(session.token);
+ 
+-  const jobRef = db.collection("jobs").doc(input.jobId);
+-  const idempotencyRef = db.collection("idempotencyKeys")
+-    .doc(`${session.uid}_${input.requestId}`);
++  return db.runTransaction(tx=>processApplication(tx,companyId,staffId,session.uid,input,session.token));
++});
++
++const applicationKey = (...parts:unknown[])=>createHash("sha256").update(JSON.stringify(parts)).digest("hex");
++const applications=()=>db.collection("crewJobApplications");
++type Choice={id:string;ownerUid:string;ref:FirebaseFirestore.DocumentReference;record:FirebaseFirestore.DocumentData};
++
++function executive(request: Parameters<typeof requireAdmin>[0]){
++  const session=requireAdmin(request);
++  try { assertExecutive(session.token,process.env.EXECUTIVE_APPROVER_EMAILS??""); }
++  catch { throw new HttpsError("permission-denied","社長のアカウントでご確認ください。"); }
++  return session;
++}
++
++// 応募者の情報は公開案件に入れず、本人と会社の責任者にだけ返す。
++export const listJobApplications=onCall(async request=>{
++  const session=requireAuth(request), companyId=companyFromClaims(session.token);
++  await assertProductionOperational(companyId);
++  const admin=session.token.role==="admin";
++  if(admin) executive(request);
++  else if(session.token.role!=="staff") throw new HttpsError("permission-denied","応募履歴を確認できません。");
++  const staffId=admin?"":staffFromClaims(session.token);
++  const scope=applicationKey(companyId,staffId);
++  return db.runTransaction(async tx=>{
++    if(!admin) await readActiveStaffProfile(tx,companyId,staffId,session.uid,session.token.auth_time,{requireIdentity:true,deviceClaims:session.token});
++    const query=admin?applications().where("companyId","==",companyId):applications().where("staffScope","==",scope);
++    const page=await tx.get(query);
++    const entries=page.docs.map(doc=>({id:doc.id,record:doc.data()})).filter(({record:a})=>a.companyId===companyId &&
++      (admin?a.status==="pending":a.staffId===staffId&&a.uid===session.uid));
++    const jobIds=[...new Set(entries.map(({record:a})=>String(a.jobId)))];
++    const jobs=new Map(await Promise.all(jobIds.map(async id=>[id,(await tx.get(db.collection("jobs").doc(id))).data()] as const)));
++    const items=entries.flatMap(({id,record:a})=>{
++      const job=jobs.get(a.jobId);
++      const match=job?.companyId===companyId && !job.cancelled && !job.sourceMissing;
++      const chosen=match && a.status==="selected" && job?.assignedStaffId===a.staffId && job?.assignedUid===a.uid &&
++        job?.assignmentSheetWrite?.queueId===a.queueId;
++      const pending=match && a.status==="pending" && job?.status==="open" && !job.assignedStaffId &&
++        job.revision===a.revision && job.dateKey===a.dateKey && job.storeName===a.storeName &&
++        (job.caseListSource?.sourceRevision??null)===a.sourceRevision && !job.recruitmentStopped && job.publishable===true;
++      if(admin&&!pending)return [];
++      return [{id,jobId:a.jobId,dateKey:a.dateKey,storeName:a.storeName,appliedAt:a.appliedAt,
++        status:chosen?"selected":pending?"pending":"closed",...(admin?{staffName:a.staffName}:{})}];
++    }).sort((a,b)=>String(b.appliedAt).localeCompare(String(a.appliedAt)));
++    return {items};
++  });
++});
+ 
+-  const queueRef = db.collection("sheetSyncQueue").doc(staffApplicationQueueKey(session.uid, input.requestId));
+-  const result = await db.runTransaction(async (tx) => {
+-    const staff = await readActiveStaffProfile(tx, companyId, staffId, session.uid, session.token.auth_time, { deviceClaims: session.token });
++export const confirmJobApplicant=onCall(async request=>{
++  const actor=executive(request),companyId=companyFromClaims(actor.token);
++  const {id}=z.object({id:z.string().regex(/^[a-f0-9]{64}$/),clientNameUpConfirmed:z.literal(true)}).strict().parse(request.data);
++  await assertProductionOperational(companyId);
++  return db.runTransaction(async tx=>{
++    const ref=applications().doc(id),record=(await tx.get(ref)).data();
++    if(!record||record.companyId!==companyId)throw new HttpsError("not-found","対象の応募がありません。");
++    if(record.status==="selected")return {status:"alreadySelected",jobId:record.jobId};
++    if(record.status!=="pending")throw new HttpsError("failed-precondition","応募履歴を更新してください。");
++    const input=ApplySchema.parse(record.input);
++    if(id!==applicationKey(companyId,record.staffId,input.jobId,record.revision,record.sourceRevision)||input.jobId!==record.jobId)
++      throw new HttpsError("failed-precondition","応募した案件を照合できません。");
++    await processApplication(tx,companyId,record.staffId,record.uid,input,undefined,{ref,id,record,ownerUid:actor.uid});
++    return {status:"selected",jobId:input.jobId};
++  });
++});
++
++async function processApplication(tx:FirebaseFirestore.Transaction,companyId:string,staffId:string,uid:string,
++  input:z.infer<typeof ApplySchema>,token?:Record<string,unknown>,choice?:Choice){
++  const jobRef=db.collection("jobs").doc(input.jobId);
++  const idempotencyRef=db.collection("idempotencyKeys").doc(uid+"_"+input.requestId);
++  const queueRef=db.collection("sheetSyncQueue").doc(staffApplicationQueueKey(uid,input.requestId));
++  let staff:FirebaseFirestore.DocumentData;
++  if(choice){
++    // 会社側の選択時にも本人の雇用状態と紐付けを再確認。ログイン情報は保管しない。
++    const profile=(await tx.get(db.collection("staffProfiles").doc(staffId))).data();
++    const identity=(await tx.get(db.collection("authIdentities").doc(uid))).data();
++    if(!profile?.active||profile.companyId!==companyId||profile.displayName!==choice.record.staffName||
++       !identity?.active||identity.companyId!==companyId||identity.staffId!==staffId||
++       (identity.revokedAt && (!(identity.revokedAt instanceof Timestamp)||identity.revokedAt.toMillis()>=choice.record.createdAt.toMillis())))
++      throw new HttpsError("failed-precondition","応募者の登録が変わりました。名簿を確認してください。");
++    staff=profile;
++    if((await tx.get(queueRef)).exists)throw new HttpsError("failed-precondition","別の反映依頼があるため停止しました。");
++  }else{
++    if(!token)throw new HttpsError("permission-denied","ログインを確認してください。");
++    staff=await readActiveStaffProfile(tx,companyId,staffId,uid,token.auth_time,{requireIdentity:true,deviceClaims:token});
+     const idempotencySnap = await tx.get(idempotencyRef);
+     let previous = idempotencySnap.data();
+     if (!idempotencySnap.exists) {
+@@ -63,11 +141,11 @@ export const applyToJob = onCall(async (request) => {
+       }
+     }
+     if (idempotencySnap.exists || previous) {
+-      if (previous?.uid !== session.uid || previous?.companyId !== companyId) {
++      if (previous?.uid !== uid || previous?.companyId !== companyId) {
+         throw new HttpsError("permission-denied", "応募記録の所属情報が一致しません。");
+       }
+       if (previous.staffId !== staffId) {
+-        throw new HttpsError("failed-precondition", "前回の応募者を確認できません。「シフト」で確定状況を確認してください。");
++        throw new HttpsError("failed-precondition", "前回の応募者を確認できません。応募履歴を確認してください。");
+       }
+       if ((previous.mailApplicationId ?? null) !== (input.mailApplicationId ?? null)) {
+         throw new HttpsError("failed-precondition", "前回と異なる応募候補です。確定状況を確認してください。");
+@@ -75,16 +153,18 @@ export const applyToJob = onCall(async (request) => {
+       if ((previous.expectedJobRevision ?? null) !== (input.expectedJobRevision ?? null) ||
+           (previous.expectedSourceRevision ?? null) !== (input.expectedSourceRevision ?? null) ||
+           (previous.mailApplicationRevision !== undefined && previous.mailApplicationRevision !== (input.mailApplicationRevision ?? null))) {
+-        throw new HttpsError("failed-precondition", "前回と異なる確認版です。「シフト」で確定状況を確認してください。");
++        throw new HttpsError("failed-precondition", "前回と異なる確認版です。応募履歴を確認してください。");
+       }
+       const response = previous.result;
++      if(response?.ok===true&&response.jobId===input.jobId&&typeof response.appliedAt==="string")return response;
+       if (response?.ok !== true || response.jobId !== input.jobId ||
+           typeof response.assignedAt !== "string" || !Number.isFinite(Date.parse(response.assignedAt))) {
+-        throw new HttpsError("failed-precondition", "前回の応募結果を確認できません。「シフト」で確定状況を確認してください。");
++        throw new HttpsError("failed-precondition", "前回の応募結果を確認できません。応募履歴を確認してください。");
+       }
+       return { ok: true, jobId: input.jobId, assignedAt: response.assignedAt };
+     }
+ 
++  }
+     await assertNewApplicationAllowed(tx,companyId);
+     const jobSnap = await tx.get(jobRef);
+ 
+@@ -97,6 +177,9 @@ export const applyToJob = onCall(async (request) => {
+     if (job.companyId !== companyId) {
+       throw new HttpsError("permission-denied", "会社情報が一致しません。");
+     }
++    if(choice && (job.revision!==choice.record.revision || job.dateKey!==choice.record.dateKey ||
++       job.storeName!==choice.record.storeName || ((job.caseListSource as {sourceRevision?:string}|undefined)?.sourceRevision??null)!==choice.record.sourceRevision))
++      throw new HttpsError("failed-precondition","応募時と案件が変わりました。内容をご確認ください。");
+     const externalAttempt = input.expectedSourceRevision !== undefined ? {
+       jobId: input.jobId, requestId: input.requestId, accepted: false,
+       expectedJobRevision: input.expectedJobRevision ?? null,
+@@ -169,7 +252,7 @@ export const applyToJob = onCall(async (request) => {
+       }) : null;
+     const displayName = staff.displayName;
+     let staffApplicationCheck;
+-    try { staffApplicationCheck=makeStaffApplicationCheck(staff,job,{companyId,staffId,uid:session.uid,jobId:input.jobId,dateKey:workDate,assignedRevision:nextAssignmentRevision(job)}); }
++    try { staffApplicationCheck=makeStaffApplicationCheck(staff,job,{companyId,staffId,uid:uid,jobId:input.jobId,dateKey:workDate,assignedRevision:nextAssignmentRevision(job)}); }
+     catch(error){const e=error as {code?:string;target?:string};throw new HttpsError('failed-precondition',e.code==='STAFF_NG_MATCH'?'登録された応募不可条件（取引先・店舗・メーカー）に該当するため、この案件には応募できません。':'応募不可条件を確認できません。管理者へ確認してください。',{reason:e.code==='STAFF_NG_MATCH'?'staff_ng_match':'staff_ng_unverified',accepted:false,jobId:input.jobId,...(e.target?{target:e.target}:{})});}
+     const now = Timestamp.now();
+     const response = { ok: true, jobId: input.jobId, assignedAt: now.toDate().toISOString() };
+@@ -180,12 +263,27 @@ export const applyToJob = onCall(async (request) => {
+       mailApplicationId: input.mailApplicationId ?? null,
+     };
+ 
++    if(!choice){
++      const sourceRevision=caseListChecked?.source.sourceRevision??null;
++      const id=applicationKey(companyId,staffId,input.jobId,job.revision,sourceRevision);
++      const ref=applications().doc(id),existing=(await tx.get(ref)).data();
++      if(existing&&(existing.uid!==uid||existing.status!=="pending"))throw new HttpsError("failed-precondition","応募履歴を確認してください。");
++      const appliedAt=existing?.appliedAt??now.toDate().toISOString();
++      const receipt={ok:true,jobId:input.jobId,appliedAt,applicationId:id};
++      if(!existing)tx.create(ref,{companyId,staffScope:applicationKey(companyId,staffId),staffId,staffName:displayName,uid,
++        jobId:input.jobId,dateKey:workDate,storeName:job.storeName,revision:job.revision,sourceRevision,
++        input,status:"pending",appliedAt,createdAt:now});
++      tx.set(idempotencyRef,{...receiptBinding,uid,companyId,staffId,result:receipt,createdAt:now});
++      return receipt;
++    }
++
++    tx.update(choice.ref,{status:"selected",selectedBy:choice.ownerUid,clientNameUpConfirmed:true,queueId:queueRef.id,selectedAt:now});
+     tx.update(jobRef, {
+       revision: nextAssignmentRevision(job),
+       status: "assigned",
+       assignedStaffId: staffId,
+       assignedStaffName: displayName,
+-      assignedUid: session.uid,
++      assignedUid: uid,
+       assignedAt: now,
+       ...assignmentPreparationPatch(job, { ...job, assignedStaffId: staffId, assignedStaffName: displayName }),
+       assignmentSheetWrite: { queueId: queueRef.id, identity: cancellationSheetWriteIdentity({ ...job, assignedStaffId: staffId, assignedStaffName: displayName }),
+@@ -206,6 +304,7 @@ export const applyToJob = onCall(async (request) => {
+     });
+ 
+     tx.create(queueRef, {
++      ownerApplicationId:choice.id,
+       companyId,
+       jobId: input.jobId,
+       operation: caseListChecked ? "case_list.assign" : "job.assign",
+@@ -217,7 +316,7 @@ export const applyToJob = onCall(async (request) => {
+       attempts: 0,
+       idempotencyKey: `${caseListChecked ? "case_list.assign" : "job.assign"}:${input.jobId}:${queueRef.id}`,
+       expected: { staffName: { mode: "blank" } },
+-      actorUid: session.uid,
++      actorUid: uid,
+       actorStaffId: staffId,
+       ...(caseListChecked ? { caseListAssignment: { schema: "LK_CASE_LIST_ASSIGN_V1", queueId: queueRef.id, operationId: queueRef.id,
+         companyId, jobId: input.jobId, sourceCaseId: caseListChecked.source.caseId,
+@@ -227,52 +326,12 @@ export const applyToJob = onCall(async (request) => {
+       createdAt: now,
+     });
+ 
+-    const receiptContext = job.mailIntake ? { version: 1 as const, kind: "assignment-receipt" as const,
+-      jobId: input.jobId, staffId, dateKey: workDate, revision: nextAssignmentRevision(job),
+-      assignmentOperationId: queueRef.id, assignedAtMs: now.toMillis(), assignmentContext: mailPreparationContext({ ...job, status: "assigned", assignedStaffId: staffId, assignedStaffName: displayName }) } : undefined;
+-    const staffNotificationRef = db.collection("notificationQueue").doc();
+-    tx.set(staffNotificationRef, queueDocumentData({
+-      companyId,
+-      targetStaffId: staffId,
+-      title: "応募を受け付けました",
+-      body: `${String(job.workDate ?? workDate)} ${String(job.storeName ?? "")} / シフトで担当の確認状況を確認してください。`,
+-      route: `/shifts/${input.jobId}`,
+-      category: "job_assigned",
+-      ...(receiptContext ? {reminderContext:receiptContext} : {}),
+-      dedupeKey: `${input.jobId}_${staffId}_assigned`,
+-    }));
+-
+-    const adminNotificationRef = db.collection("notificationQueue").doc();
+-    tx.set(adminNotificationRef, queueDocumentData({
+-      companyId,
+-      targetRole: "admin",
+-      title: "新しいアプリ応募があります",
+-      body: `${displayName} / ${String(job.storeName ?? "")}`,
+-      route: `/admin/jobs/${input.jobId}`,
+-      category: "job_application_admin",
+-      ...(receiptContext ? {reminderContext:receiptContext} : {}),
+-      dedupeKey: `${input.jobId}_${staffId}_admin`,
+-    }));
+-
+     if (mailApplicationRef) tx.update(mailApplicationRef, {
+-      status: "assigned", assignedAt: now, assignedUid: session.uid, updatedAt: now,
++      status: "assigned", assignedAt: now, assignedUid: uid, updatedAt: now,
+       assignmentRequestId: input.requestId, sheetQueueId: queueRef.id,
+     });
+-    tx.set(idempotencyRef, {
+-      ...receiptBinding,
+-      uid: session.uid,
+-      companyId,
+-      staffId,
+-      result: response,
+-      expiresAt: Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000),
+-      createdAt: now,
+-    });
+-
+     return response;
+-  });
+-
+-  return result;
+-});
++}
+ 
+ const CancelSchema = z.object({
+   jobId: z.string().min(1),
+diff --git a/functions/src/practice-write-scope.ts b/functions/src/practice-write-scope.ts
+new file mode 100644
+index 0000000..0ec23e9
+--- /dev/null
++++ b/functions/src/practice-write-scope.ts
+@@ -0,0 +1,15 @@
++import { createHash } from "node:crypto";
++import { sheetWriteExecutionPaused } from "./sheet-write-control";
++
++// 新練習専用の候補。実行環境に事前承認済みの組合せがなければ処理しない。
++export function practiceWriteScope(companyId: unknown, jobId: unknown, spreadsheetId?: unknown) {
++  const project = process.env.GCLOUD_PROJECT;
++  if (sheetWriteExecutionPaused() || project !== "lip-knots-crew-practice-261216" ||
++      typeof companyId !== "string" || !companyId || typeof jobId !== "string" || !jobId ||
++      process.env.LKC_PRACTICE_COMPANY !== companyId || process.env.LKC_PRACTICE_JOB !== jobId) return false;
++  const expected = process.env.LKC_PRACTICE_TARGET_SHA256;
++  if (!expected || !/^[a-f0-9]{64}$/.test(expected)) return false;
++  if (arguments.length === 2) return true; // 受付のみ。表を扱う前には必ず3項目で再確認する。
++  return typeof spreadsheetId === "string" && !!spreadsheetId &&
++    createHash("sha256").update(JSON.stringify([project,companyId,jobId,spreadsheetId])).digest("hex") === expected;
++}
+diff --git a/functions/src/private-ng/crew-wiring.cjs b/functions/src/private-ng/crew-wiring.cjs
+index 6505ec9..2b2eeaf 100644
+--- a/functions/src/private-ng/crew-wiring.cjs
++++ b/functions/src/private-ng/crew-wiring.cjs
+@@ -10,7 +10,7 @@ const copy=x=>JSON.parse(JSON.stringify(x));
+  * the existing Crew modules named below; request.auth is supplied by onCall.
+  * Tests load their actual pinned source with synthetic service dependencies. */
+ function createCrewWiring({request,scope,ownerPolicy,identityPorts,crew,db,sheets,now}){
+-  need(scope?.projectId==='lip-knots-crew-staging'&&scope.companyId&&scope.ownerUid&&scope.spreadsheetId&&Array.isArray(scope.staffIds)&&scope.staffIds.length>0&&new Set(scope.staffIds).size===scope.staffIds.length,'EXPLICIT_SERVER_SCOPE_REQUIRED');
++  need(scope?.projectId==='lip-knots-crew-practice-261216'&&scope.companyId&&scope.ownerUid&&scope.spreadsheetId&&Array.isArray(scope.staffIds)&&scope.staffIds.length>0&&new Set(scope.staffIds).size===scope.staffIds.length,'EXPLICIT_SERVER_SCOPE_REQUIRED');
+   need(Number.isSafeInteger(scope.maxProfiles)&&scope.maxProfiles>0&&Number.isSafeInteger(scope.maxJobs)&&scope.maxJobs>0,'EXPLICIT_READ_BOUNDS_REQUIRED');
+   need(ownerPolicy?.projectId===scope.projectId&&ownerPolicy.actualProjectId===scope.projectId&&ownerPolicy.companyId===scope.companyId&&ownerPolicy.ownerUid===scope.ownerUid,'OWNER_POLICY_SCOPE_MISMATCH');
+   need(identityPorts&&typeof now==='function'&&db&&sheets,'EXPLICIT_EXISTING_DEPENDENCIES_REQUIRED');
+diff --git a/functions/src/safe-sheet-writes.ts b/functions/src/safe-sheet-writes.ts
+index 6bfd7a0..97e28d2 100644
+--- a/functions/src/safe-sheet-writes.ts
++++ b/functions/src/safe-sheet-writes.ts
+@@ -1,3 +1,4 @@
++import { practiceWriteScope } from "./practice-write-scope";
+ import { resolveSheetCaseIdMapping, assertSheetCaseIdColumn, SheetCaseIdColumnError } from "./sheet-write-core";
+ import { sheetWriteExecutionPaused } from "./sheet-write-control";
+ import { caseMailSubmissionContext } from "./submission-integrity";
+@@ -34,13 +35,15 @@ type Mapping = {
+ };
+ 
+ export const processSafeSheetWrite = onDocumentWritten("sheetSyncQueue/{queueId}", async event => {
++  if (sheetWriteExecutionPaused()) return;
+   const after = event.data?.after;
++  const queued = after?.data();
++  if (!after?.exists || queued?.status !== "pending" || !practiceWriteScope(queued.companyId, queued.jobId)) return;
++  if (queued.operation !== "case_list.assign" && queued.operation !== "case_list.publish") return;
+   if (after?.exists && after.data()?.operation === "case_list.assign") {
+     await caseListMonthlyWorker().processCaseListMonthlyAssignment(after.ref);
+     return;
+   }
+-  // claim・計測より前に停止し、依頼の状態や試行回数を保持する。
+-  if (sheetWriteExecutionPaused()) return;
+   if (after?.exists && after.data()?.operation === "case_list.publish" && process.env.LKC_CASE_LIST_PUBLICATION_MODE !== "active") return;
+   if (!after?.exists || after.data()?.status !== "pending") return;
+   // 遅延イベントの本文ではなく、transactionで獲得した最新の依頼を使う。
+@@ -113,7 +116,7 @@ async function claim(ref: FirebaseFirestore.DocumentReference): Promise<Queue |
+   const token = randomUUID();
+   return db.runTransaction(async tx => {
+     const snap = await tx.get(ref), data = snap.data();
+-    if (!snap.exists || data?.status !== "pending" || data.operation === "case_list.assign") return null;
++    if (!snap.exists || data?.status !== "pending" || data.operation !== "case_list.publish" || process.env.LKC_CASE_LIST_PUBLICATION_MODE !== "active" || !practiceWriteScope(data.companyId, data.jobId)) return null;
+     // 状態だけが待機へ戻った旧依頼も、結果未確認なら試行回数を増やさず保持する。
+     if (requiresWriteVerification(data)) { tx.set(ref, verificationHold(data), { merge: true }); return null; }
+     const attempts = Number(data.attempts ?? 0) + 1;
+diff --git a/functions/src/staff-ng-runtime-binding.ts b/functions/src/staff-ng-runtime-binding.ts
+index 8229980..ea0c569 100644
+--- a/functions/src/staff-ng-runtime-binding.ts
++++ b/functions/src/staff-ng-runtime-binding.ts
+@@ -5,7 +5,7 @@ type Data=Record<string,any>;
+ // Server configuration only. No inferred storage location or request-supplied scope.
+ export async function createStaffNgDependencies():Promise<Data>{
+  const policy=firebaseOwnerPolicy();
+- if(policy.projectId!=='lip-knots-crew-staging'||policy.actualProjectId!==policy.projectId||Reflect.get(db,'projectId')!==policy.projectId||!policy.companyId||!policy.ownerUid)throw Error('NG_SERVER_STAGING_SCOPE_REQUIRED');
++ if(policy.projectId!=='lip-knots-crew-practice-261216'||policy.actualProjectId!==policy.projectId||Reflect.get(db,'projectId')!==policy.projectId||!policy.companyId||!policy.ownerUid)throw Error('NG_SERVER_STAGING_SCOPE_REQUIRED');
+  const journalPath=process.env.LKC_NG_JOURNAL_DOCUMENT;
+  if(typeof journalPath!=='string'||journalPath.length>512||!/^([A-Za-z0-9_-]+\/[A-Za-z0-9_-]+)(\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+)*$/.test(journalPath)||['staffProfiles','staffImportConfigs','staffImportRuns','syncLocks','jobs','sheetSyncQueue','staffNgMaintenance'].includes((journalPath.split('/')[0]??'')))throw Error('NG_EXPLICIT_EXISTING_PRIVATE_JOURNAL_REQUIRED');
+  return {db,scope:{projectId:policy.projectId,companyId:policy.companyId,ownerUid:policy.ownerUid,maxProfiles:500,maxJobs:500},journalRef:db.doc(journalPath),now:()=>Date.now(),withOwner:(request:Data,session:Data,operation:any)=>withFirebaseOwnerCallable(request,session as any,operation),getSheets:createReadOnlySheetsClient};
+diff --git a/functions/src/staff-tasks.ts b/functions/src/staff-tasks.ts
+index f46312e..612bebf 100644
+--- a/functions/src/staff-tasks.ts
++++ b/functions/src/staff-tasks.ts
+@@ -113,7 +113,7 @@ async function readApplicationReceipts(attempts: unknown, companyId: string, sta
+         (await tx.get(db.collection("sheetSyncQueue").doc(staffApplicationQueueKey(uid, requestId)))).data(), requestId);
+       const accepted = saved?.uid === uid && saved.companyId === companyId &&
+         saved.staffId === staffId && saved.result?.ok === true && saved.result.jobId === jobId &&
+-        typeof saved.result.assignedAt === "string" && Number.isFinite(Date.parse(saved.result.assignedAt));
++        typeof (saved.result.appliedAt ?? saved.result.assignedAt) === "string" && Number.isFinite(Date.parse(saved.result.appliedAt ?? saved.result.assignedAt));
+       return { jobId, requestId, status: accepted ? "accepted" : "not_observed" };
+     }));
+   });
+diff --git a/scripts/automation/check-function-auth-guards.mjs b/scripts/automation/check-function-auth-guards.mjs
+index 07ff561..f2ef3e9 100644
+--- a/scripts/automation/check-function-auth-guards.mjs
++++ b/scripts/automation/check-function-auth-guards.mjs
+@@ -1,3 +1,4 @@
++import { createHash } from 'node:crypto';
+ import { execFileSync } from "node:child_process";
+ import process from "node:process";
+ import { assertRetryWorkerSource } from "./validate-staging-sheet-worker.mjs";
+@@ -22,6 +23,7 @@ const requestedFunctions = parseCsv(
+   valueAfter("--functions", "requestStaffLoginLink,getSubmissionProcessingStatus,driveFilePreview"),
+ );
+ const supportedFunctions = new Set([
++  "listJobApplications", "confirmJobApplicant", "processSafeSheetWrite",
+   "retrySafeSheetWrites",
+   "caseListGasSync",
+   "receiveCaseMailMessage",
+@@ -2273,7 +2275,154 @@ function checkCaseMailReceiver(name) {
+   ]);
+ }
+ 
++function checkSplitRoute(block) {
++  if (![
++    'letcaseListChecked:CaseListPublicationCheck|null=null;',
++    'if(job.caseListSource){',
++    'caseListChecked=awaitcaseListSourceModule().readCaseListPublication(tx,companyId,input.jobId,job,input.expectedJobRevision,input.expectedSourceRevision);',
++    '(previous.expectedSourceRevision??null)!==(input.expectedSourceRevision??null)',
++    'if(lockSnap.exists&&(lockSnap.data()?.active===true||(caseListChecked&&lockSnap.data()?.active!==false)))',
++    'operation:caseListChecked?"case_list.assign":"job.assign",',
++    'idempotencyKey:`${caseListChecked?"case_list.assign":"job.assign"}:${input.jobId}:${queueRef.id}`',
++    '...(caseListChecked?{caseListAssignment:{schema:"LK_CASE_LIST_ASSIGN_V1",queueId:queueRef.id,operationId:queueRef.id,companyId,jobId:input.jobId,sourceCaseId:caseListChecked.source.caseId,',
++    'sourceRowRevision:caseListChecked.source.rowRevision,sourceLedgerRevision:caseListChecked.source.ledgerRevision,sourceRevision:caseListChecked.source.sourceRevision,',
++    'preMonthlyContentHash:caseListChecked.preMonthlyContentHash,',
++    'expectedJobRevision:input.expectedJobRevision,assignedJobRevision:nextAssignmentRevision(job),staffId,staffName:displayName,dateKey:workDate',
++    'constreceiptBinding={expectedJobRevision:input.expectedJobRevision??null,expectedSourceRevision:input.expectedSourceRevision??null,mailApplicationRevision:input.mailApplicationRevision??null,mailApplicationId:input.mailApplicationId??null,};',
++    'tx.set(idempotencyRef,{...receiptBinding,uid,companyId,staffId,result:receipt,',
++    'constqueueRef=db.collection("sheetSyncQueue").doc(staffApplicationQueueKey(uid,input.requestId));',
++    'if(!idempotencySnap.exists){constexistingQueue=awaittx.get(queueRef);if(existingQueue.exists){previous=readStaffApplicationQueueReceipt(existingQueue.data(),input.requestId);if(!previous)throw',
++    'if(idempotencySnap.exists||previous){',
++    'tx.create(queueRef,{ownerApplicationId:choice.id,companyId,jobId:input.jobId,operation:caseListChecked?"case_list.assign":"job.assign",staffApplicationCheck,staffApplicationReceipt:{schema:STAFF_APPLICATION_RECEIPT_SCHEMA,requestId:input.requestId,assignedAt:response.assignedAt,...receiptBinding},',
++  ].every(part => block.includes(part))) return false;
++  if (block.indexOf('if(idempotencySnap.exists||previous){') > block.indexOf('caseListSourceModule().readCaseListPublication(') ||
++      block.indexOf('caseListSourceModule().readCaseListPublication(') > block.indexOf('tx.update(jobRef,')) return false;
++  return checkCaseListSourceGuards(true);
++}
++
++function checkSplitJourney(source,block) {
++  const compact = s=>s.replace(/\s+/g,'');
++  const has=parts=>parts.every(x=>block.includes(x));
++  {
++    const intake = compact(sourceFile("functions/src/automation-intake.ts"));
++    const helper = intake.slice(intake.indexOf("exportasyncfunctionreadMailApplicationForAssignment("), intake.indexOf("constListApplicationsSchema="));
++    if (![
++      'parsed.data.companyId!==input.companyId||parsed.data.staffId!==input.staffId||parsed.data.jobId!==input.jobId',
++      'if(candidate.revision!==input.revision)',
++      'requireRecord((awaittx.get(db.collection("automationApplicationReceipts").doc(candidate.receiptKey))).data(),input.companyId)',
++      'receiptKey(incoming)!==candidate.receiptKey||savedReceipt.applicationId!==input.applicationId',
++      'currentSender.data.companyId!==input.companyId||currentSender.data.uid!==savedReceipt.receivedBy',
++      'currentSender.data.producerId!==savedReceipt.producerId||currentSender.data.revision!==savedReceipt.principalRevision',
++      'context.policy.phase!=="app"||context.result.route!=="review"',
++      'context.result.applicationKey!==input.applicationId||context.person?.staffId!==input.staffId',
++      'context.person.revision!==candidate.personRevision||context.selected.workDate!==candidate.workDate',
++    ].every(x=>helper.includes(x))) return false;
++  }
++  return checkSplitRoute(block) && source.includes('import { readMailApplicationForAssignment } from "./automation-intake";') && has([
++    'if(session.token.role!=="staff")', 'ApplySchema.parse(request.data)',
++    'constidempotencySnap=awaittx.get(idempotencyRef);',
++    'previous?.uid!==uid||previous?.companyId!==companyId',
++    'if(previous.staffId!==staffId)',
++    '(previous.mailApplicationId??null)!==(input.mailApplicationId??null)',
++    'response?.ok!==true||response.jobId!==input.jobId',
++    'if(job.companyId!==companyId)',
++    'if(job.status!=="open"||job.assignedStaffId)',
++    'if(job.recruitmentStopped===true||job.cancelled===true||job.mailIntakeReviewRequired===true||job.mailTargetHold!=null)',
++    'job.sourceMissing===true||job.assignmentUnresolved===true||job.applicationUnconfirmed===true||job.publishable!==true',
++    'awaitreadMailPublication(tx,input.jobId,job,input.expectedJobRevision,newDate(),"apply")',
++    'confirmed.context!==checked.confirmation.context',
++    '(previous.expectedJobRevision??null)!==(input.expectedJobRevision??null)',
++    'constlockSnap=awaittx.get(lockRef);',
++    'awaitreadMailApplicationForAssignment(tx,{companyId,staffId,jobId:input.jobId,applicationId:input.mailApplicationId,revision:input.mailApplicationRevision!,})',
++    'tx.update(jobRef,{revision:nextAssignmentRevision(job),status:"assigned",assignedStaffId:staffId,assignedStaffName:displayName,assignedUid:uid,',
++    'tx.set(lockRef,{companyId,staffId,dateKey:workDate,jobId:input.jobId,active:true,',
++    'tx.create(queueRef,{ownerApplicationId:choice.id,companyId,jobId:input.jobId,operation:caseListChecked?"case_list.assign":"job.assign",',
++    'actorUid:uid,actorStaffId:staffId,',
++
++  ]);
++}
++
++// この確認は新練習用の候補に限定する。承認前の差分や別の入口は再審査する。
++const practicePins = {
++  jobs: "f7ab5e4576708ca055538b902c1f45529d00e0875b1cbc21983f67f92694006c",
++  "group-2": "82afc319dbe4565b1161c97993ac90983418fff30a23b0f551cc14c06462a204",
++  "case-list-monthly-worker": "e65f89e04bd5cf03fc96eb0ab5fc5d9427fd542ac5dfc479b8e5d35586184d9d",
++  "case-list-publication-worker": "49d18088f2984062ec19f235852d4a97968c4905c0c9ecadfc0146d4a4c97e07",
++  "safe-sheet-writes": "982333a371997921758b0d55ede9abe95b21498d6d8c171cad420641d6b36c16",
++  "practice-write-scope": "83effe96744c31ed4a703890f6f9faec3cbd02b92c45e251f59d9f425530b326",
++  "sheet-write-control": "a57db6a895c42ed58655a42ae67d84754fb679c2f0751d11b5b65edff0387f08"
++};
++function checkPracticeFlow(){
++  const raw = name => sourceFile("functions/src/"+name+".ts");
++  const clean = s => reviewedCompact(s);
++  const ordered = (s,...parts) => {
++    let pos=0;
++    for(const part of parts){
++      const i=s.indexOf(part,pos);
++      if(i<0)return false;
++      pos=i+part.length;
++    }
++    return true;
++  };
++  const source=raw("jobs");
++  const between=(a,b)=>{ const i=source.indexOf(a), j=source.indexOf(b,i+1); return i<0||j<0?"":clean(source.slice(i,j)); };
++  const apply=between("export const applyToJob","const applicationKey");
++  const owner=between("function executive(","export const listJobApplications");
++  const history=between("export const listJobApplications","export const confirmJobApplicant");
++  const select=between("export const confirmJobApplicant","async function processApplication");
++  const work=between("async function processApplication","const CancelSchema");
++  if(!checkLiveStaffSession()||!checkCaseListSourceGuards(true))return false;
++  if(!ordered(apply,'requireAuth(request)','session.token.role!=="staff"','ApplySchema.parse(request.data)',
++    'companyFromClaims(session.token)','awaitassertProductionOperational(companyId)','staffFromClaims(session.token)',
++    'returndb.runTransaction(tx=>processApplication(tx,companyId,staffId,session.uid,input,session.token))'))return false;
++  if(!ordered(owner,'requireAdmin(request)','assertExecutive(session.token,process.env.EXECUTIVE_APPROVER_EMAILS??"")','thrownewHttpsError'))return false;
++  if(!ordered(history,'requireAuth(request)','companyFromClaims(session.token)','awaitassertProductionOperational(companyId)',
++    'if(admin)executive(request);elseif(session.token.role!=="staff")throw','staffFromClaims(session.token)','applicationKey(companyId,staffId)',
++    'if(!admin)awaitreadActiveStaffProfile(tx,companyId,staffId,session.uid,session.token.auth_time,{requireIdentity:true,deviceClaims:session.token})',
++    'applications().where("companyId","==",companyId):applications().where("staffScope","==",scope)',
++    'a.companyId===companyId&&(admin?a.status==="pending":a.staffId===staffId&&a.uid===session.uid)',
++    'job?.companyId===companyId','job?.assignedStaffId===a.staffId&&job?.assignedUid===a.uid','job?.assignmentSheetWrite?.queueId===a.queueId',
++    'status:chosen?"selected":pending?"pending":"closed",...(admin?{staffName:a.staffName}:{})') || /\.(?:set|delete|update|create|add)\(/.test(history))return false;
++  if(!ordered(select,'executive(request)','companyFromClaims(actor.token)','clientNameUpConfirmed:z.literal(true)}).strict().parse(request.data)',
++    'awaitassertProductionOperational(companyId)','tx.get(ref)','record.companyId!==companyId','if(record.status==="selected")return{status:"alreadySelected"',
++    'if(record.status!=="pending")throw','id!==applicationKey(companyId,record.staffId,input.jobId,record.revision,record.sourceRevision)',
++    'awaitprocessApplication(tx,companyId,record.staffId,record.uid,input,undefined,{ref,id,record,ownerUid:actor.uid})'))return false;
++  if(!ordered(work,'if(choice){','!profile?.active','!identity?.active','identity.staffId!==staffId','identity.revokedAt','tx.get(queueRef)',
++    'if(!token)throw','awaitreadActiveStaffProfile(tx,companyId,staffId,uid,token.auth_time,{requireIdentity:true,deviceClaims:token})',
++    'tx.get(idempotencyRef)','previous?.uid!==uid','previous.staffId!==staffId','response.jobId===input.jobId','assertNewApplicationAllowed(tx,companyId)',
++    'job.revision!==choice.record.revision','job.dateKey!==choice.record.dateKey','job.storeName!==choice.record.storeName',
++    'tx.get(lockRef)','makeStaffApplicationCheck(','if(!choice){','applicationKey(companyId,staffId,input.jobId,job.revision,sourceRevision)',
++    'existing.uid!==uid','if(!existing)tx.create(ref,','status:"pending"','tx.set(idempotencyRef,','returnreceipt;}',
++    'tx.update(choice.ref,{status:"selected",selectedBy:choice.ownerUid,clientNameUpConfirmed:true,queueId:queueRef.id',
++    'tx.update(jobRef,','tx.set(lockRef,','tx.create(queueRef,{ownerApplicationId:choice.id,'))return false;
++  if(!checkSplitJourney(source,apply+work))return false;
++  const section=(name,begin,end)=>{
++    const str=raw(name), a=str.indexOf(begin), b=str.indexOf(end,a+1);
++    return a<0||b<0?"":clean(str.slice(a,b));
++  };
++  const writer=section("safe-sheet-writes","export const processSafeSheetWrite","export const retrySafeSheetWrites")+
++    section("safe-sheet-writes","async function claim(","function assertOwned(");
++  const monthly=section("case-list-monthly-worker","async function runCaseListMonthlyAssignment(","async function authorize(")+
++    section("case-list-monthly-worker","async function recordOwnerChoice(","export async function selectCaseListManualMonthlyTransfer(");
++  const publication=section("case-list-publication-worker","async function trusted(","async function authorize(");
++  if(!ordered(writer,'onDocumentWritten("sheetSyncQueue/{queueId}"','if(sheetWriteExecutionPaused())return;',
++    '!practiceWriteScope(queued.companyId,queued.jobId)','queued.operation!=="case_list.assign"&&queued.operation!=="case_list.publish"',
++    'processCaseListMonthlyAssignment(after.ref)','LKC_CASE_LIST_PUBLICATION_MODE!=="active"','awaitclaim(after.ref)',
++    'constsnap=awaittx.get(ref)','data.operation!=="case_list.publish"','!practiceWriteScope(data.companyId,data.jobId)'))return false;
++  if(!ordered(monthly,'constobserved=awaitqueueRef.get()','initial.status!=="pending"','config.caseListAssignmentsEnabled!==true',
++    'practiceWriteScope(initial.companyId,initial.jobId,config.spreadsheetId)','getProductionOperationalState(initial.companyId)',
++    'tx.get(queueRef)','assertCaseListMonthlyAuthority(queueRef.id','practiceWriteScope(queue.companyId,queue.jobId,checked.spreadsheetId)',
++    'identity?.active===true','selected?.status==="selected"','selected.clientNameUpConfirmed===true','selected.queueId===queueRef.id',
++    'selected.staffId===queue.actorStaffId','selected.uid===queue.actorUid','selected.storeName===job.storeName',
++    'OWNER_TRANSFER_CONFIG_REQUIRED','practiceWriteScope(initial.companyId,initial.jobId,spreadsheetId)','choice.selectedBy===actorUid','choice.queueId===queueRef.id'))return false;
++  if(!ordered(publication,'practiceWriteScope(capture.companyId,capture.jobId,spreadsheetId)','mapping.spreadsheetId===spreadsheetId'))return false;
++  return Object.entries(practicePins).every(([name,hash])=>createHash('sha256').update(raw(name).replaceAll('\r\n','\n')).digest('hex')===hash);
++}
++
+ const checkers = {
++  listJobApplications: checkPracticeFlow,
++  confirmJobApplicant: checkPracticeFlow,
++  processSafeSheetWrite: checkPracticeFlow,
+   caseListGasSync: () => { try { assertSyncSource(sourceFile); return true; } catch { return false; } },
+   receiveCaseMailMessage: () => checkCaseMailReceiver("receiveCaseMailMessage"),
+   receiveCaseMailMessages: () => checkCaseMailReceiver("receiveCaseMailMessages"),
+@@ -2336,7 +2485,7 @@ const checkers = {
+   updateNetPrintNumbers: () => checkAdminCore("updateNetPrintNumbers"),
+   adminSetJobCancellation: () => checkAdminCore("adminSetJobCancellation"),
+   adminRestoreCancelledJob: () => checkAdminCore("adminRestoreCancelledJob"),
+-  applyToJob: () => checkStaffJourney("applyToJob"),
++  applyToJob: () => sourceFile("functions/src/jobs.ts").includes("async function processApplication(") ? checkPracticeFlow() : checkStaffJourney("applyToJob"),
+   getMyTasks: () => checkStaffJourney("getMyTasks"),
+   listMyMailApplications: () => checkStaffJourney("listMyMailApplications"),
+   setSalesFloorClientSubmitted: () => checkStaffJourney("setSalesFloorClientSubmitted"),
+@@ -2391,7 +2540,7 @@ const appCheckEnforced = /enforceAppCheck\s*:\s*true/.test(loadedSource);
+ console.log(`SOURCE_REF=${ref}`);
+ console.log(`SOURCE_GUARD_FUNCTIONS=${requestedFunctions.join(",")}`);
+ for (const { name, passed } of results) {
+-  const label = name === "retrySafeSheetWrites" ? "SCHEDULED_SOURCE" : "APP_LEVEL_AUTH";
++  const label = name === "processSafeSheetWrite" ? "EVENT_SOURCE" : name === "retrySafeSheetWrites" ? "SCHEDULED_SOURCE" : "APP_LEVEL_AUTH";
+   console.log(`${label}_${name}=${passed ? "PASS" : "FAIL"}`);
+ }
+ console.log(`APP_CHECK_ENFORCED=${appCheckEnforced ? "true" : "false"}`);

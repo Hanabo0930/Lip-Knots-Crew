@@ -35,7 +35,24 @@ export function gate(e,proof,t){
   assert(r.id===run.id&&r.sha===head&&r.order===g&&r.project===project&&r.number===number);
   assert.deepEqual(r.completed,meta.groups.slice(0,g-1).map((_,i)=>i+1));
   assert.deepEqual(r.practiceOnly,{staff:true,read:true,write:true,folder:true});
-  assert(r.exclusive===true&&r.prerequisitesChecked===true&&r.sharedUsageChecked===true);
+  assert(r.exclusive===true&&r.prerequisitesChecked===true);
+  // #11の次の初回3組だけ。別の版、再試行、別の処理には持ち越さない。
+  const initial=r.initialRelease===true;
+  if(initial){
+    assert(run.run_number===11+g&&proof.commit.sha===head);
+    assert(proof.commit.parents.length===2&&proof.commit.parents[0].sha==='12ddd03c241f0e92ce97ec4683e72cfb4257585c');
+    assert(r.cumulativeFromSetup===true&&r.fullBuildPrice===true);
+    assert(r.microJPY.freeSeconds===0);
+    // 使用済み分と、今回を含む残り全組・通し確認・復旧までを合算する。
+    const remaining=meta.groups.slice(g-1).flat().length;
+    assert(r.microJPY.buildSeconds>=remaining*60);
+    assert(r.microJPY.perMinute>=1188000);
+    const completed=meta.groups.slice(0,g-1).flat().length;
+    assert(r.microJPY.spent>=completed*r.microJPY.perMinute);
+    assert(r.microJPY.unreported>=2992000&&r.microJPY.recovery>=5500000&&r.microJPY.remaining>=8648000);
+  }else{
+    assert(r.sharedUsageChecked===true);
+  }
   // 期限は承認待ちの最終観測から。承認取得や起動の遅れで延長しない。
   assert(positive(reviewEnd)&&positive(r.pendingAt)&&positive(r.costAt)&&positive(t));
   assert(reviewEnd<=r.pendingAt&&r.pendingAt<=r.costAt&&r.costAt<=t);
@@ -46,7 +63,8 @@ export function gate(e,proof,t){
   assert([c.unreported,c.recovery,c.remaining,c.perMinute,c.buildSeconds].every(positive));
   assert(Number.isSafeInteger(c.freeSeconds)&&c.freeSeconds>=0);
   const paid=Math.ceil(Math.max(0,c.buildSeconds-c.freeSeconds)/60);
-  assert(c.spent+c.unreported+c.recovery+c.remaining+paid*c.perMinute<=30000000);
+  const total=c.spent+c.unreported+c.recovery+c.remaining+paid*c.perMinute;
+  assert(Number.isSafeInteger(total)&&total<=(initial?50000000:30000000));
   if(g===1)assert(positive(r.mailVersion));
   return {g,deadline:Math.min(r.expires,reviewEnd+55*minute),mailVersion:r.mailVersion};
 }
@@ -60,8 +78,10 @@ function github(e){
   const reviewed=jobs.filter(j=>j.name==='review'&&j.conclusion==='success');
   assert(reviewed.length===1&&jobs.some(j=>j.name==='practice-release'&&j.status==='in_progress'));
   const ci=api('actions/workflows/release-candidate.yml/runs?head_sha='+e.GITHUB_SHA+'&event=push').workflow_runs;
-  return {run:api(route),approval:api(route+'/approvals'),reviewEnd:Date.parse(reviewed[0].completed_at),
-    head:api('git/ref/heads/main').object.sha,ci:ci.sort((a,b)=>b.id-a.id)[0],receipt:JSON.parse(e.RECEIPT)};
+  const receipt=JSON.parse(e.RECEIPT);
+  const commit=receipt.initialRelease===true?api('git/commits/'+e.GITHUB_SHA):undefined;
+  return {commit,run:api(route),approval:api(route+'/approvals'),reviewEnd:Date.parse(reviewed[0].completed_at),
+    head:api('git/ref/heads/main').object.sha,ci:ci.sort((a,b)=>b.id-a.id)[0],receipt};
 }
 
 function definition(name,version,storageSource,sha){

@@ -32,12 +32,32 @@ for(const n of [1,2,3]){
     {sharedUsageChecked:false},{microJPY:{...receipt.microJPY,spent:1}}])assert.throws(()=>check(change));
  for(const change of [{approval:[]},{approval:[{...approved,state:'rejected'}]},{head:'b'.repeat(40)},
      {run:{...proof.run,run_attempt:2}},{ci:{...proof.ci,conclusion:'failure'}}])assert.throws(()=>check({},change));
+ // 先に処理した組の見込み額を繰り越し、合計の境界と許可の再利用を検査。
+ const commit={sha,parents:[{sha:'12ddd03c241f0e92ce97ec4683e72cfb4257585c'},{sha:'c'.repeat(40)}]};
+ const run={...proof.run,run_number:11+n};
+ const remaining=groups.slice(n-1).flat().length;
+ const costs={spent:(23-remaining)*1188000,unreported:2992000,recovery:5500000,
+   remaining:8648000,perMinute:1188000,buildSeconds:60*remaining,freeSeconds:0};
+ const initial={initialRelease:true,cumulativeFromSetup:true,fullBuildPrice:true,sharedUsageChecked:false};
+ const once=(fields={},extra={},context={})=>check({...initial,microJPY:{...costs,...fields},...extra},{commit,run,...context});
+ once();
+ once({remaining:14184000});
+ for(const delta of [{remaining:14184001},{freeSeconds:1},{buildSeconds:60*remaining-1},
+    {perMinute:1187999},{spent:null}])assert.throws(()=>once(delta));
+ for(const delta of [{cumulativeFromSetup:false},{fullBuildPrice:false},{expires:receipt.expires+1},
+    {initialRelease:false,sharedUsageChecked:true}])assert.throws(()=>once({},delta));
+ for(const context of [{run:{...run,run_number:15}},{run:{...run,run_attempt:2}},
+    {commit:{...commit,parents:[{sha},{sha}]}},{commit:{...commit,sha:'d'.repeat(40)}}])
+    assert.throws(()=>once({},{},context));
+ if(n>1)assert.throws(()=>once({spent:costs.spent-1}));
+ for(const field of ['unreported','recovery','remaining'])assert.throws(()=>once({[field]:costs[field]-1}));
+ const firstRelease={...proof,commit,run,receipt:{...receipt,...initial,microJPY:costs}};
  const planned=groups[n-1];
  async function simulate(fault){
    const writes=[],done=[],rows=structuredClone(existing);
    if(fault==='exists')rows.push({name:base+planned[0]});
    let clock=t,op,uploads=0;
-   const io={time:()=>clock,proof:()=>proof,note:()=>{},wait:async()=>{},
+   const io={time:()=>clock,proof:()=>firstRelease,note:()=>{},wait:async()=>{},
      async put(){uploads++;if(fault==='expired')clock=receipt.expires},
      async api(route,body){
        if(route===parent+'/functions?pageSize=100')return {functions:rows};
@@ -79,4 +99,4 @@ for(const n of [1,2,3]){
  await simulate();
 }
 assert.equal(new Set(existing.map(x=>x.name)).size,24);
-console.log('PRACTICE_SIMULATION_OK groups=3 functions=23 rejected=66');
+console.log('PRACTICE_SIMULATION_OK groups=3 functions=23 rejected=116');

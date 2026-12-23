@@ -1,12 +1,12 @@
-name: Crew practice 261216 - protected login or initial practice screens
+name: Crew practice 261216 - protected practice release
 on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "処理を選択（画面は新練習の初回のみ）"
+        description: "初回のみ。1 名簿とログイン、2 応募と確定、3 提出"
         required: true
         type: choice
-        options: [login, screens]
+        options: [login, screens, batch-1, batch-2, batch-3]
       finish_revision:
         type: string
         required: true
@@ -50,6 +50,7 @@ jobs:
           case "$OPERATION" in
             login) [[ "$CONFIRMATION" == 'DEPLOY_CREW_PRACTICE_261216' ]] ;;
             screens) [[ "$CONFIRMATION" == 'FIRST_SCREENS_CREW_PRACTICE_261216' ]] ;;
+            batch-1|batch-2|batch-3) [[ "$CONFIRMATION" == "CREW_PRACTICE_261216_BATCH_${OPERATION#batch-}" ]] ;;
             *) exit 1 ;;
           esac
           [[ "$REVIEWED_SHA" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
@@ -175,3 +176,63 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/automation/practice-261216/screens.mjs publish
+
+  practice-release:
+    if: inputs.operation == 'batch-1' || inputs.operation == 'batch-2' || inputs.operation == 'batch-3'
+    needs: review
+    runs-on: ubuntu-latest
+    timeout-minutes: 49
+    environment: lkc-practice-261216
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      LKC_PROJECT_ID: ${{ vars.LKC_PROJECT_ID }}
+      LKC_PROJECT_NUMBER: ${{ vars.LKC_PROJECT_NUMBER }}
+      DEPLOY_IDENTITY: ${{ vars.GCP_PRACTICE_DEPLOY_SERVICE_ACCOUNT }}
+      PROVIDER: ${{ vars.GCP_PRACTICE_WORKLOAD_IDENTITY_PROVIDER }}
+      LKC_PRACTICE_DEPLOY_ENABLED: ${{ vars.LKC_PRACTICE_DEPLOY_ENABLED }}
+      REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+      LKC_CONFIRMATION: ${{ inputs.confirmation }}
+      FINISH_REVISION: ${{ inputs.finish_revision }}
+      LKC_REGION: asia-northeast1
+      LKC_SOURCE_REF: main
+      LKC_OPERATION: ${{ inputs.operation }}
+      LKC_BATCH: ${{ inputs.operation == 'batch-1' && '1' || inputs.operation == 'batch-2' && '2' || '3' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+      - name: Check the exact version after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-candidate.yml/runs?head_sha=$GITHUB_SHA&event=push" --jq '.workflow_runs | max_by(.id) | .conclusion')" == success ]]
+      - name: Assemble and verify without cloud credentials
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/automation/practice-261216/release-test.mjs
+          node scripts/automation/practice-261216/batch-check.mjs
+      - name: Check protected approval, budget and prerequisites
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECEIPT: ${{ vars.LKC_PRACTICE_RELEASE_RECEIPT }}
+        run: node scripts/automation/practice-261216/release.mjs check
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          project_id: ${{ vars.LKC_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_PRACTICE_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_PRACTICE_DEPLOY_SERVICE_ACCOUNT }}
+      - name: Create only the verified group and check each result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECEIPT: ${{ vars.LKC_PRACTICE_RELEASE_RECEIPT }}
+        run: node scripts/automation/practice-261216/release.mjs create

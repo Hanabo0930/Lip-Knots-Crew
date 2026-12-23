@@ -40,7 +40,7 @@ export function gate(e,proof,t){
   const initial=r.initialRelease===true;
   if(initial){
     assert(run.run_number===11+g&&proof.commit.sha===head);
-    assert(proof.commit.parents.length===2&&proof.commit.parents[0].sha==='12ddd03c241f0e92ce97ec4683e72cfb4257585c');
+    assert(proof.commit.parents.length===2&&proof.commit.parents[0].sha==='6590091625428b654fed77238d97cbd581cbfafb');
     assert(r.cumulativeFromSetup===true&&r.fullBuildPrice===true);
     assert(r.microJPY.freeSeconds===0);
     // 使用済み分と、今回を含む残り全組・通し確認・復旧までを合算する。
@@ -156,6 +156,7 @@ export async function createGroup(e,io,zip){
     room();
     io.note('START',name);
     const body=definition(name,mailVersion,{bucket:s.bucket,object:s.object},e.GITHUB_SHA);
+    if(name==='requestStaffLoginLink')body.serviceConfig.environmentVariables.LKC_LOGIN_UNTIL=String(deadline);
     let op=await io.api(parent+'/functions?functionId='+name,body);
     const prefix=parent+'/operations/';
     assert(op.name.startsWith(prefix)&&/^[\w.-]+$/.test(op.name.slice(prefix.length))&&!op.name.includes('..'));
@@ -169,7 +170,10 @@ export async function createGroup(e,io,zip){
     assert(!op.error&&op.response?.name===body.name);
     const result=await io.api(body.name);
     active(result,name,e.GITHUB_SHA);
-    if(name==='requestStaffLoginLink')assert.deepEqual(result.serviceConfig.secretEnvironmentVariables,body.serviceConfig.secretEnvironmentVariables);
+    if(name==='requestStaffLoginLink'){
+      assert.equal(result.serviceConfig.environmentVariables.LKC_LOGIN_UNTIL,String(deadline));
+      assert.deepEqual(result.serviceConfig.secretEnvironmentVariables,body.serviceConfig.secretEnvironmentVariables);
+    }
     io.note('VERIFIED',name);
   }
 }

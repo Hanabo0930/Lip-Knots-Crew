@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 const sha=s=>createHash('sha256').update(s).digest('hex');
 const approved=[
- '3cb632507ac632280cc623eddc1147ffa34895f64c14922466614ac27f0cc6c6',
+ 'a7c47b17fc8b73d337c5ed0146572780c222dccd472ad3a83bf19d0660de6f4f',
  '85d312e1f2847823f11f8190ce7aade72e2bc7badd743a1e1def854925bbeba3',
  'b267bfd6363c63c73bf75c26d127af1359510a71ff9659963349a44189973d2e'
 ];

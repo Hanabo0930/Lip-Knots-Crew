@@ -394,7 +394,7 @@
     "functions/src/job-management.ts": "7b29e6d72c1bfda8d1337cba8d823a09f2051b6b5f6e33f9b2b5bc9e94e2302d",
     "functions/src/jobs.ts": "f7ab5e4576708ca055538b902c1f45529d00e0875b1cbc21983f67f92694006c",
     "functions/src/login-links.ts": "0aa3a5c676b8cfb4d04b966590062bd725b81cd8d1a957fb040b6a5f19b83c46",
-    "functions/src/mail-sender.ts": "315f2c97209861151143cd7255c152e5ad228d3e2ec0571371fc6e74c5a45a0d",
+    "functions/src/mail-sender.ts": "0026343273b2733708526f7034d7c85d7d27f44701234c477a5101ae5277b630",
     "functions/src/module-catalog-core.ts": "497a3b07b2eb4cea784182fa254c42aff891daadb11d3375fe28d36fa3a0835d",
     "functions/src/month-sheet-core.ts": "7bfd68add8ffd736c9348ba9b51a07dd2ef236167d375ef91509e047a5d75191",
     "functions/src/month-sheet.ts": "be6545f84904e37933d050d4f36f7ed09961ec35cf79194f3fbd9dfeb2a81aa0",
@@ -504,5 +504,5 @@
     "functions/src/group-2.ts": "82afc319dbe4565b1161c97993ac90983418fff30a23b0f551cc14c06462a204",
     "functions/src/group-3.ts": "ef3b81eeeeb5e73b96257ad9ae106d02d3f24cb1babded5231e45f26d557407c"
   },
-  "patch": "ecd75505e4b1fa8f561ef0c28b9057c175ad23a1d1c3eec8b9e92b6d1cb64338"
+  "patch": "96688d3dbd9f0e6df4c27c0806a50381802f57b47409ff89139d6acd11562f52"
 }

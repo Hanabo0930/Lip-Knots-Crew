@@ -771,3 +771,181 @@ index 07ff561..f2ef3e9 100644
    console.log(`${label}_${name}=${passed ? "PASS" : "FAIL"}`);
  }
  console.log(`APP_CHECK_ENFORCED=${appCheckEnforced ? "true" : "false"}`);
+diff --git a/functions/src/mail-sender.ts b/functions/src/mail-sender.ts
+index b45eabf..7317142 100644
+--- a/functions/src/mail-sender.ts
++++ b/functions/src/mail-sender.ts
+@@ -1,2 +1 @@
+-import { google } from "googleapis";
+ import { defineSecret, defineString } from "firebase-functions/params";
+@@ -9,5 +8,2 @@ export const mailFrom = defineString("MAIL_FROM", {
+ });
+-export const gmailDelegatedUser = defineString("GMAIL_DELEGATED_USER", {
+-  default: "",
+-});
+ export const staffAppUrl = defineString("STAFF_APP_URL", {
+@@ -19,9 +15,5 @@ export const publicLoginGatewayUrl = defineString("PUBLIC_LOGIN_GATEWAY_URL", {
+ 
+-const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+-const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+-
+-type ServiceAccountJson = {
+-  client_email: string;
+-  private_key?: string;
+-};
++// 新練習限定。本人が同意した短時間の送信に限り、代理送信・自動更新は使わない。
++const project = "lip-knots-crew-practice-261216";
++const stop = () => new Error("ログインメールを送れませんでした。管理者にお問い合わせください。");
+ 
+@@ -33,106 +25,50 @@ export async function sendWorkspaceMail(input: {
+ }): Promise<{ messageId: string }> {
+-  const rawCredentials = gmailServiceAccountJson.value();
+-  if (!rawCredentials) {
+-    throw new Error("GMAIL_SERVICE_ACCOUNT_JSONが設定されていません。");
+-  }
+-
+-  let credentials: ServiceAccountJson;
+   try {
+-    credentials = JSON.parse(rawCredentials) as ServiceAccountJson;
++    const env = process.env;
++    if (env.MAIL_FROM !== undefined || env.GMAIL_DELEGATED_USER !== undefined) throw stop();
++    const fixedFrom = mailFrom.value();
++    if (env.APP_ENVIRONMENT !== "staging" || env.EXPECTED_FIREBASE_PROJECT_ID !== project ||
++        env.DEFAULT_COMPANY_ID !== project || env.FUNCTION_TARGET !== "requestStaffLoginLink" ||
++        JSON.parse(env.FIREBASE_CONFIG || "{}").projectId !== project ||
++        [env.GCLOUD_PROJECT, env.GCP_PROJECT, env.GOOGLE_CLOUD_PROJECT].some(x => x !== undefined && x !== project) ||
++        !fixedFrom ||
++        staffAppUrl.value() !== "https://" + project + ".web.app") throw stop();
++
++    const auth = JSON.parse(gmailServiceAccountJson.value());
++    const until = Number(env.LKC_LOGIN_UNTIL);
++    if (Object.keys(auth).sort().join(",") !== "access_token,expiresAt,issuedAt,recipient" ||
++        typeof auth.access_token !== "string" || !/^[A-Za-z0-9._~-]{20,4096}$/.test(auth.access_token) ||
++        !Number.isSafeInteger(auth.issuedAt) || !Number.isSafeInteger(auth.expiresAt) ||
++        !Number.isSafeInteger(until) || auth.expiresAt <= auth.issuedAt ||
++        auth.expiresAt > auth.issuedAt + 55 * 60000 ||
++        typeof input.to !== "string" || auth.recipient !== input.to || input.to === fixedFrom ||
++        !/^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(input.to) || /[\r\n]/.test(input.to)) throw stop();
++
++    const headers = { Authorization: "Bearer " + auth.access_token };
++    const signal = () => {
++      const now = Date.now();
++      const left = Math.min(until, auth.expiresAt) - now;
++      if (now < auth.issuedAt || until - now > 55 * 60000 || left < 15000) throw stop();
++      return AbortSignal.timeout(10000);
++    };
++    const account = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
++      headers, redirect: "error", signal: signal(),
++    });
++    if (!account.ok) throw stop();
++    const identity = await account.json() as { email?: string; email_verified?: boolean };
++    if (identity.email_verified !== true || identity.email !== fixedFrom) throw stop();
++
++    const raw = buildMimeMessage({ ...input, from: fixedFrom });
++    const sent = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
++      method: "POST", redirect: "error", signal: signal(),
++      headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ raw }),
++    });
++    if (!sent.ok) throw stop();
++    const result = await sent.json() as { id?: string };
++    if (typeof result.id !== "string" || !result.id.trim()) throw stop();
++    return { messageId: result.id };
+   } catch {
+-    throw new Error("GMAIL_SERVICE_ACCOUNT_JSONのJSON形式が不正です。");
+-  }
+-
+-  if (!credentials.client_email) {
+-    throw new Error("Gmail送信用サービスアカウント情報が不足しています。");
+-  }
+-
+-  const from = mailFrom.value();
+-  const delegatedUser = gmailDelegatedUser.value().trim() || from;
+-  const auth = credentials.private_key
+-    ? new google.auth.JWT({
+-        email: credentials.client_email,
+-        key: credentials.private_key.replace(/\\n/g, "\n"),
+-        scopes: [GMAIL_SEND_SCOPE],
+-        subject: delegatedUser,
+-      })
+-    : await createKeylessDelegatedAuth({
+-        serviceAccountEmail: credentials.client_email,
+-        subject: delegatedUser,
+-      });
+-
+-  const gmail = google.gmail({ version: "v1", auth });
+-  const raw = buildMimeMessage({
+-    from,
+-    to: input.to,
+-    subject: input.subject,
+-    html: input.html,
+-    text: input.text,
+-  });
+-
+-  const response = await gmail.users.messages.send({
+-    userId: "me",
+-    requestBody: { raw },
+-  });
+-
+-  return { messageId: response.data.id ?? "" };
+-}
+-
+-async function createKeylessDelegatedAuth(input: {
+-  serviceAccountEmail: string;
+-  subject: string;
+-}): Promise<InstanceType<typeof google.auth.OAuth2>> {
+-  const signerAuth = new google.auth.GoogleAuth({
+-    scopes: ["https://www.googleapis.com/auth/cloud-platform"],
+-  });
+-  const iamCredentials = google.iamcredentials({
+-    version: "v1",
+-    auth: signerAuth,
+-  });
+-  const now = Math.floor(Date.now() / 1000);
+-  const signed = await iamCredentials.projects.serviceAccounts.signJwt({
+-    name: `projects/-/serviceAccounts/${input.serviceAccountEmail}`,
+-    requestBody: {
+-      payload: JSON.stringify({
+-        iss: input.serviceAccountEmail,
+-        sub: input.subject,
+-        scope: GMAIL_SEND_SCOPE,
+-        aud: GOOGLE_TOKEN_URL,
+-        iat: now,
+-        exp: now + 3600,
+-      }),
+-    },
+-  });
+-  const assertion = signed.data.signedJwt;
+-  if (!assertion) {
+-    throw new Error("Gmail送信用JWTの署名に失敗しました。");
+-  }
+-
+-  const tokenResponse = await fetch(GOOGLE_TOKEN_URL, {
+-    method: "POST",
+-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+-    body: new URLSearchParams({
+-      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+-      assertion,
+-    }),
+-  });
+-  const token = (await tokenResponse.json()) as {
+-    access_token?: string;
+-    error?: string;
+-    error_description?: string;
+-  };
+-  if (!tokenResponse.ok || !token.access_token) {
+-    const detail = [token.error, token.error_description]
+-      .filter(Boolean)
+-      .join(": ");
+-    throw new Error(
+-      `Gmail送信用アクセストークンの取得に失敗しました。${
+-        detail ? ` (${detail})` : ""
+-      }`
+-    );
++    // Googleの応答や認証情報を送信記録に残さない。結果不明でも自動再送しない。
++    throw stop();
+   }
+-
+-  const delegatedAuth = new google.auth.OAuth2();
+-  delegatedAuth.setCredentials({ access_token: token.access_token });
+-  return delegatedAuth;
+ }

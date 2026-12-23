@@ -33,7 +33,7 @@ for(const n of [1,2,3]){
  for(const change of [{approval:[]},{approval:[{...approved,state:'rejected'}]},{head:'b'.repeat(40)},
      {run:{...proof.run,run_attempt:2}},{ci:{...proof.ci,conclusion:'failure'}}])assert.throws(()=>check({},change));
  // 先に処理した組の見込み額を繰り越し、合計の境界と許可の再利用を検査。
- const commit={sha,parents:[{sha:'12ddd03c241f0e92ce97ec4683e72cfb4257585c'},{sha:'c'.repeat(40)}]};
+ const commit={sha,parents:[{sha:'6590091625428b654fed77238d97cbd581cbfafb'},{sha:'c'.repeat(40)}]};
  const run={...proof.run,run_number:11+n};
  const remaining=groups.slice(n-1).flat().length;
  const costs={spent:(23-remaining)*1188000,unreported:2992000,recovery:5500000,
@@ -69,6 +69,7 @@ for(const n of [1,2,3]){
          assert.equal(route,parent+'/functions?functionId='+name);
          assert.equal(body.name,base+name);
          assert.equal(body.buildConfig.entryPoint,name);
+         assert.equal(body.serviceConfig.environmentVariables.LKC_LOGIN_UNTIL,name==='requestStaffLoginLink'?String(Math.min(receipt.expires,proof.reviewEnd+55*60000)):undefined);
          assert.equal(body.serviceConfig.minInstanceCount,0);
          for(const k of ['NOTIFICATION_DELIVERY','SHEET_WRITE','SUBMISSION_TRANSFER'])
            assert.equal(body.serviceConfig.environmentVariables['LKC_'+k+'_MODE'],'paused');

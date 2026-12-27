@@ -19,7 +19,7 @@ function file(root,p) {
 }
 const here=path.dirname(fileURLToPath(import.meta.url));
 const text=file(here,'practice-batch.json');
-need(sha(text)==='99f8b76823bcf011ed699b1d904a0d20a417ce8811f0d2176066cfc32d97d2bd','MANIFEST');
+need(sha(text)==='279fc89ae1be528b61b6a553243b861f4c18e6b8cdaf29d8e2b8c53382c95f06','MANIFEST');
 const m=JSON.parse(text);
 export function checkTarget(e,order) {
   need(Number.isInteger(order)&&order>=1&&order<=3,'ORDER');

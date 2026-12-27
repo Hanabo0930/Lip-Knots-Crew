@@ -40,7 +40,12 @@ export function gate(e,proof,t){
   const initial=r.initialRelease===true;
   if(initial){
     assert(run.run_number===11+g&&proof.commit.sha===head);
-    assert(proof.commit.parents.length===2&&proof.commit.parents[0].sha==='6590091625428b654fed77238d97cbd581cbfafb');
+    // 確認済みの修正版に手順の変更を1回だけ重ね、正式版への取り込みで内容が変わらないことを確認。
+    const source=proof.source;
+    assert(proof.commit.parents.length===2&&proof.commit.parents[0].sha==='0aa3e24f421eb0893793eadf39b76b448e2545f6');
+    assert(/^[a-f0-9]{40}$/.test(r.sourceHead)&&r.sourceHead===proof.commit.parents[1].sha&&source.sha===r.sourceHead);
+    assert(source.parents.length===1&&source.parents[0].sha==='aa9ea235ecfa4881ca30b6b60639057db09cf86d');
+    assert(/^[a-f0-9]{40}$/.test(r.sourceTree)&&proof.commit.tree.sha===r.sourceTree&&source.tree.sha===r.sourceTree);
     assert(r.cumulativeFromSetup===true&&r.fullBuildPrice===true);
     assert(r.microJPY.freeSeconds===0);
     // 使用済み分と、今回を含む残り全組・通し確認・復旧までを合算する。
@@ -79,8 +84,11 @@ function github(e){
   assert(reviewed.length===1&&jobs.some(j=>j.name==='practice-release'&&j.status==='in_progress'));
   const ci=api('actions/workflows/release-candidate.yml/runs?head_sha='+e.GITHUB_SHA+'&event=push').workflow_runs;
   const receipt=JSON.parse(e.RECEIPT);
-  const commit=receipt.initialRelease===true?api('git/commits/'+e.GITHUB_SHA):undefined;
-  return {commit,run:api(route),approval:api(route+'/approvals'),reviewEnd:Date.parse(reviewed[0].completed_at),
+  assert(receipt.initialRelease===true&&/^[a-f0-9]{40}$/.test(receipt.sourceHead));
+  const commit=api('git/commits/'+e.GITHUB_SHA);
+  assert(commit.parents.length===2&&commit.parents[1].sha===receipt.sourceHead);
+  const source=api('git/commits/'+receipt.sourceHead);
+  return {commit,source,run:api(route),approval:api(route+'/approvals'),reviewEnd:Date.parse(reviewed[0].completed_at),
     head:api('git/ref/heads/main').object.sha,ci:ci.sort((a,b)=>b.id-a.id)[0],receipt};
 }
 

@@ -26,7 +26,7 @@ export function guardGroup({sources,common,manifest,fresh,group}){
  assert(!fs.existsSync(fresh));fs.mkdirSync(fresh);
  assert.equal(fs.realpathSync(fresh),path.resolve(fresh));
  const mtext=read(manifest,'practice-batch.json');
- assert.equal(sum(mtext),'99f8b76823bcf011ed699b1d904a0d20a417ce8811f0d2176066cfc32d97d2bd');
+ assert.equal(sum(mtext),'279fc89ae1be528b61b6a553243b861f4c18e6b8cdaf29d8e2b8c53382c95f06');
  const m=JSON.parse(mtext);
  const names=m.groups[group-1],files={...m.outputs,'functions/src/index.ts':m.outputs['functions/src/group-'+group+'.ts']};
  const write=(p,str,h)=>{

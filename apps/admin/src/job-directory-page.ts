@@ -25,25 +25,31 @@ function directoryJob(item:QueryDocumentSnapshot){
   }
 
 // 同じ会社の一覧だけを監視し、ページの境界が変わったときだけ後続を取り直す。
-export function watchDirectory(companyId:string, show:(jobs:ReturnType<typeof directoryJob>[])=>void, failed:()=>void){
+export function watchDirectory(companyId:string, show:(jobs:ReturnType<typeof directoryJob>[])=>void, failed:()=>void, pending?:()=>void){
   const db=getAdminFirestore();
-  const pages:{rows:ReturnType<typeof directoryJob>[];key:string;stop:()=>void}[]=[];
+  const pages:{rows:ReturnType<typeof directoryJob>[];key:string;ready:boolean;stop:()=>void}[]=[];
   let closed=false;
   function stopFrom(start:number){for(const page of pages.splice(start))page.stop();}
   function stop(){closed=true;stopFrom(0);}
   function fail(){if(!closed){stop();failed();}}
   function listen(after?:QueryDocumentSnapshot){
     const index=pages.length;
-    const page:typeof pages[number]={rows:[],key:"",stop:()=>{}};
+    const page:typeof pages[number]={rows:[],key:"",ready:false,stop:()=>{}};
     pages.push(page);
     const q=query(collection(db,"jobs"),where("companyId","==",companyId),orderBy("workDate","asc"),
       ...(after?[startAfter(after)]:[]),limit(201));
     page.stop=onSnapshot(q,{includeMetadataChanges:true},snapshot=>{
-      if(closed||pages[index]!==page||snapshot.metadata.fromCache||snapshot.metadata.hasPendingWrites)return;
+      if(closed||pages[index]!==page)return;
+      if(snapshot.metadata.fromCache||snapshot.metadata.hasPendingWrites){
+        page.ready=false;
+        pending?.();
+        return;
+      }
       try{
         if(snapshot.docs.some(doc=>doc.data().companyId!==companyId))return fail();
         const rows=snapshot.docs.slice(0,200);
         page.rows=rows.map(directoryJob);
+        page.ready=true;
         const end=snapshot.size>200?rows.at(-1):undefined;
         const key=end?JSON.stringify([end.id,end.get("workDate")]):"last";
         if(page.key!==key){
@@ -51,9 +57,10 @@ export function watchDirectory(companyId:string, show:(jobs:ReturnType<typeof di
           page.key=key;
           if(end)listen(end);
         }
-        if(pages.at(-1)?.key!=="last")return;
+        if(pages.at(-1)?.key!=="last"||pages.some(p=>!p.ready)){pending?.();return;}
         const all=pages.flatMap(p=>p.rows);
         if(new Set(all.map(job=>job.id)).size===all.length)show(all);
+        else fail();
       }catch{fail();}
     },()=>{if(pages[index]===page)fail();});
   }

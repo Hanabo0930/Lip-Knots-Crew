@@ -2007,6 +2007,7 @@ export default function App(){
     const authLoadVersion=authLoadVersionRef.current;
     const isCurrentUpload=()=>authLoadVersion===authLoadVersionRef.current&&
       submissionConfirmationContextRef.current===submissionConfirmationContext;
+    const uid=user?.uid;
     const jobId=assignedJob.id;
     const currentRequestId=requestId;
     const currentType=submissionType;
@@ -2016,33 +2017,45 @@ export default function App(){
         if(!isCurrentUpload())return;
         const activeStorage=getClientStorage();
         const purpose=currentRequestId?"replacement":"additional";
-        const {prepareSubmissionAttempt,clearSubmissionAttempt,isConfirmedSubmissionRejection,readSubmissionUploadReceipt,interruptedUploadStatuses,interruptedUploadError}=await loadSubmissionAttempt().catch(()=>{throw new Error("再試行の準備機能を読み込めませんでした。選択ファイルは保持しています。通信状態を確認して、もう一度送信してください。");});
-        const attempt=await prepareSubmissionAttempt(draftKey,files,files.map(submissionFileContentType),isCurrentUpload,displayedRevision,displayedDateKey);
+        const {withPhotoUploadLock,preparePhotoUpload,photoReceiptHistoryError,prepareSubmissionAttempt,clearSubmissionAttempt,isConfirmedSubmissionRejection,readSubmissionUploadReceipt,interruptedUploadStatuses,interruptedUploadError}=await loadSubmissionAttempt().catch(()=>{throw new Error("再試行の準備機能を読み込めませんでした。選択ファイルは保持しています。通信状態を確認して、もう一度送信してください。");});
+        const photoReplacement=currentType==="sales_floor"&&Boolean(currentRequestId);
+        const submit=async()=>{
+        if(!isCurrentUpload())return;
+        const photo=photoReplacement?await preparePhotoUpload(
+          draftKey,files,submissionFileContentType,isCurrentUpload,displayedRevision,displayedDateKey,
+          {jobId,type:currentType,purpose,resubmissionRequestId:currentRequestId},
+          {companyId,staffId,uid},
+          async input=>(await httpsCallable(activeFunctions,"createUploadSession")({...input as object,type:"sales_floor_replacement_lookup"})).data,
+        ):null;
+        if(!isCurrentUpload()||(photoReplacement&&!photo))return;
+        const uploadFiles=photo?.uploadFiles??files;
+        const attempt=photo?.attempt??await prepareSubmissionAttempt(draftKey,files,files.map(submissionFileContentType),isCurrentUpload,displayedRevision,displayedDateKey);
         if(!isCurrentUpload())return;
         const expectedDateKey=attempt.expectedDateKey??displayedDateKey,expectedRevision=attempt.expectedRevision??displayedRevision;
         const matchesDisplayed=expectedDateKey===displayedDateKey&&expectedRevision===displayedRevision;
-        const receiptOnly=attempt.expectedDateKey===undefined||attempt.expectedRevision===undefined||!matchesDisplayed;
+        const receiptOnly=Boolean(photo?.resumeId)||attempt.expectedDateKey===undefined||attempt.expectedRevision===undefined||!matchesDisplayed;
         const request={
-          clientRequestId:attempt.clientRequestId,expectedDateKey,expectedRevision,receiptOnly,
+          clientRequestId:attempt.clientRequestId,expectedDateKey,expectedRevision,receiptOnly,...(photo?.resumeId?{resumeId:photo.resumeId}:{}),
           jobId,type:currentType,purpose,resubmissionRequestId:currentRequestId||undefined,
         };
         let r;
         try {
           r=await httpsCallable(activeFunctions,"createUploadSession")({
-            ...request,
-            files:files.map((f,index)=>({originalName:f.name,contentType:submissionFileContentType(f),size:f.size,contentSha256:attempt.contentHashes[index]})),
+            ...request,type:photo?"sales_floor_replacement_v2":currentType,
+            files:uploadFiles.map((f,index)=>({originalName:f.name,contentType:submissionFileContentType(f),size:f.size,contentSha256:attempt.contentHashes[index]})),
           });
         }catch(error){
           if(isCurrentUpload()&&isConfirmedSubmissionRejection(error,request)){
             await clearSubmissionAttempt(attempt,isCurrentUpload);
             if(isCurrentUpload())setSubmissionConfirmed(false);
           }
+          if(photo)throw photoReceiptHistoryError();
           throw error;
         }
         if(!isCurrentUpload())return;
         const data=await readSubmissionUploadReceipt(r.data,request,matchesDisplayed,files.length,{companyId,staffId,uid:user?.uid});
         if(!isCurrentUpload())return;
-        const uploads=data.files.flatMap((target,index)=>{const file=files[index];return file?[{target,file,fileIndex:index}]:[];});
+        const uploads=data.files.flatMap((target,index)=>{const file=uploadFiles[index];return file?[{target,file,fileIndex:index}]:[];});
         setUploadState(Object.fromEntries(uploads.map(({file})=>[fileStateKey(file),"送信待ち"])));
         try{
         // 大きな写真は同時に送らず、スマートフォンの負荷を抑える。
@@ -2077,6 +2090,8 @@ export default function App(){
           : `${typeLabel}を送信しました。保存しています…`;
         showSubmissionMessage(notice+(cleanup.preserved?"保存済みの下書きと提出IDは端末に残しています。":""));
         void pollSubmissionProcessing(jobId,data.submissionId,currentType,currentRequestId);
+        };
+        return photoReplacement?withPhotoUploadLock(draftKey,submit):submit();
       },{setMessage:value=>{if(isCurrentUpload())showSubmissionMessage(value);}});
     }catch{return;}
   }

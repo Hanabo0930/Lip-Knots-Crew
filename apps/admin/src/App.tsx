@@ -1037,7 +1037,22 @@ function AdminSession({sessionUser,onAuthorizationRejected}:{sessionUser:User|nu
   const [selectedAdminJobId, setSelectedAdminJobId] = useState(
     firebaseConfigured ? "" : demoJobs[0]?.id ?? ""
   );
-  const [netPrintNumbers, setNetPrintNumbers] = useState(["", "", ""]);
+  // 初回の自動選択にも対応。保存値と、本人が入力した変更だけを分けて持つ。
+  const [printDraft,setPrintDraft]=useState<{user:User|null;jobId:string;original:string;values:string[]}|null>(null);
+  const printJob=jobs.find(job=>job.id===selectedAdminJobId);
+  const printItems=printJob?.netPrint===undefined?[]:printJob.netPrint?.items;
+  const printKnown=!!printJob&&Array.isArray(printItems)&&printItems.length<=3&&
+    printItems.every(item=>typeof item?.number==="string");
+  const savedPrint=[0,1,2].map(index=>printKnown?printItems?.[index]?.number??"":"");
+  const savedPrintKey=JSON.stringify(savedPrint);
+  const draft=printDraft?.user===user&&printDraft.jobId===selectedAdminJobId?printDraft:null;
+  const printInputValues=draft?.values??savedPrint;
+  const printChanged=!!draft&&JSON.stringify(printInputValues)!==savedPrintKey;
+  const printConflict=printChanged&&draft.original!==savedPrintKey;
+  const netPrintNumbers=printKnown&&printChanged&&!printConflict?printInputValues:null;
+  useEffect(()=>{
+    if(printKnown&&draft&&!printChanged)setPrintDraft(null);
+  },[draft,printKnown,printChanged]);
   const [resubmitType, setResubmitType] = useState<"report" | "sales_floor">("report");
   const [resubmitReasons, setResubmitReasons] = useState<string[]>(["手ブレで文字が読めません"]);
   const [resubmitNote, setResubmitNote] = useState("");
@@ -1048,7 +1063,10 @@ function AdminSession({sessionUser,onAuthorizationRejected}:{sessionUser:User|nu
   const comparisonVersionRef=useRef(0),comparisonRequestRef=useRef<string|null>(null);
   const [timelineBusy, setTimelineBusy] = useState(false);
   const resubmissionPendingRef=useRef(false),resubmissionNeedsReviewRef=useRef(false);
-  const [resubmissionNeedsReview,setResubmissionNeedsReview]=useState(false);
+  const [checkRequestList,setResubmissionNeedsReview]=useState(false);
+  const resubmissionNeedsReview=checkRequestList||!!selectedSourceFile&&!submissionTimeline.some(group=>
+    group.id===selectedSourceFile.submissionId&&group.files.some(file=>file.id===selectedSourceFile.id&&
+      file.submissionId===selectedSourceFile.submissionId&&file.status==="completed"));
   const [resubmissionBusy,setResubmissionBusy]=useState(false);
   const reviewPanelRef=useRef<HTMLElement|null>(null);
   const [reviewFocusRequest,setReviewFocusRequest]=useState(0);
@@ -2926,16 +2944,12 @@ async function previewRowCreation() {
     if(resubmissionPendingRef.current)return false;
     if(jobId===selectedAdminJobId)return true;
     if(jobId!==selectedAdminJobId){
-      const previous=jobs.find(job=>job.id===selectedAdminJobId);
-      const saved=(previous?.netPrint?.items??[]).map(item=>item.number);
-      const edited=resubmitNote.trim()||resubmitReasons.length!==1||resubmitReasons[0]!=="手ブレで文字が読めません"||netPrintNumbers.some((number,index)=>number!==(saved[index]??""));
+      const edited=resubmitNote.trim()||resubmitReasons.length!==1||resubmitReasons[0]!=="手ブレで文字が読めません"||printChanged;
       if(edited&&!window.confirm("入力中の再提出理由・補足・資料番号を破棄して案件を切り替えますか？"))return false;
       setResubmitNote("");setResubmitReasons(["手ブレで文字が読めません"]);
     }
     setSelectedAdminJobId(jobId);
-    const job = jobs.find((item) => item.id === jobId);
-    const values = (job?.netPrint?.items ?? []).map((item) => item.number);
-    setNetPrintNumbers([values[0] ?? "", values[1] ?? "", values[2] ?? ""]);
+    setPrintDraft(null);
     setSelectedSourceFile(null);
     closeComparison();
     return true;
@@ -2960,16 +2974,15 @@ async function previewRowCreation() {
   function openWeeklyReview(job:Job,type:"report"|"sales_floor"){
     const same=job.id===selectedAdminJobId&&type===resubmitType;
     if(same&&(resubmissionPendingRef.current||timelinePendingRef.current))return;
-    if(same&&selectedSourceFile&&!window.confirm("最新の履歴を読み込むと、再提出をお願いするファイルの選択が外れます。読み込みますか？"))return;
     openReportReview(job,type);
-    if(same){closeComparison();void loadSubmissionTimeline();}
+    if(same){closeComparison();void loadSubmissionTimeline(undefined,selectedSourceFile);}
   }
   async function saveNetPrint() {
-    if(!selectedAdminJobId)return;
+    if(!selectedAdminJobId||!netPrintNumbers)return;
     await runAdminOperation("netprint:"+selectedAdminJobId,"updateNetPrintNumbers",{jobId:selectedAdminJobId,numbers:[...netPrintNumbers],...(jobs.find(job=>job.id===selectedAdminJobId)?.mailIntake?{expectedRevision:jobs.find(job=>job.id===selectedAdminJobId)?.revision}:{})},"ネットプリントを保存しました。","netprint");
   }
 
-  async function loadSubmissionTimeline(previewFile?:{submissionId:string;fileId:string}) {
+  async function loadSubmissionTimeline(previewFile?:{submissionId:string;fileId:string},retained?:SubmissionFile|null) {
     if (!selectedAdminJobId||(firebaseConfigured&&(!user||!functions||auth?.currentUser!==user||!adminAuthorizationReadyRef.current)))return;
     const key=timelineKey;
     if(timelinePendingRef.current===key)return;
@@ -2977,9 +2990,12 @@ async function previewRowCreation() {
     const activeUser=auth?.currentUser;
     const isCurrent=()=>timelineVersionRef.current===version&&timelineKeyRef.current===key&&(!firebaseConfigured||auth?.currentUser===activeUser);
     timelinePendingRef.current=key;
-    if(!previewFile){setSubmissionTimeline([]);
-    setSelectedSourceFile(null);
-    setTimelineStatus("loading");}
+    if(!previewFile){
+      setSubmissionTimeline([]);
+      // 同じ案件・種類を読み直すときだけ、選択した再提出対象を保つ。
+      if(!retained)setSelectedSourceFile(null);
+      setTimelineStatus("loading");
+    }
     setTimelineBusy(true);
     try {
       if (!firebaseConfigured) {
@@ -3001,7 +3017,10 @@ async function previewRowCreation() {
       setSubmissionTimeline(groups);
     } catch (error) {
       if(!isCurrent())return;
-      if(previewFile)throw error;
+      if(previewFile){
+        if(retained?.submissionId===previewFile.submissionId&&retained.id===previewFile.fileId)setTimelineStatus("error");
+        throw error;
+      }
       setTimelineStatus("error");
     } finally {
       if(isCurrent()){setTimelineBusy(false);timelinePendingRef.current=null;}
@@ -3882,11 +3901,12 @@ function downloadCsv(filename:string,content:string) {
         setHasMoreJobs(false);
         setJobDirectoryMessage("");
         setDirectoryState("ready");
-      },failed);
+      },failed,()=>{if(current())setDirectoryState("loading");});
     })().catch(failed);
     return ()=>{cancelled=true;stop?.();};
   },[user,adminSessionReady,adminAuthorized,adminTokenChecking,adminTokenRevision,directoryVisible,jobDirectoryBusy,directoryRetry]);
-  const directoryNotice=firebaseConfigured&&directoryState!=="ready"&&(
+  const directoryIncomplete=firebaseConfigured&&(directoryState!=="ready"||jobDirectoryBusy||hasMoreJobs);
+  const directoryNotice=directoryIncomplete&&(
     <div className="directory-notice" role="status">{directoryState==="error"
       ? <>案件の自動更新が止まりました。一覧にない案件や変更があるかもしれません。<button type="button" onClick={()=>setDirectoryRetry(n=>n+1)}>もう一度読み込む</button></>
       : "案件を読み込んでいます。すべて表示されるまでお待ちください。"}</div>);
@@ -4479,7 +4499,7 @@ function downloadCsv(filename:string,content:string) {
       <WorkspacePanel view="list" activeView={workspaceView} visitedViews={visitedViews} group="jobs" active={workspace} visited={visitedWorkspaces} ready={true}><section className="panel job-directory">
         <h2 className="directory-title">案件一覧</h2>{directoryNotice}
         <Suspense fallback={<p role="status">募集文の作成を準備中…</p>}><RecruitmentDraftPanel jobs={jobs.filter(job=>!ownerPublicationPending(job))} functions={functions} demo={!firebaseConfigured} entryOpen={recruitmentMailEntry}/></Suspense>
-        <Suspense fallback={<p>検索を準備中…</p>}><AdminJobSearchControls queryText={queryText} jobListFilter={jobListFilter} total={jobs.length} count={filtered.length} page={jobPageView.page} onQuery={value=>{setQueryText(value);setJobPage(0);}} onFilter={value=>{setJobListFilter(value);setJobPage(0);}} onClear={()=>{setQueryText("");setJobListFilter("all");setJobPage(0);}}/></Suspense>
+        <Suspense fallback={<p>検索を準備中…</p>}><AdminJobSearchControls incomplete={directoryIncomplete} queryText={queryText} jobListFilter={jobListFilter} total={jobs.length} count={filtered.length} page={jobPageView.page} onQuery={value=>{setQueryText(value);setJobPage(0);}} onFilter={value=>{setJobListFilter(value);setJobPage(0);}} onClear={()=>{setQueryText("");setJobListFilter("all");setJobPage(0);}}/></Suspense>
         <div className="table-wrap">
           <table className="job-directory-table" aria-label="案件の検索結果">
             <thead><tr><th>日付</th><th>スタッフ</th><th>店舗・メーカー</th><th>状態</th><th>報告書</th><th>募集</th><th>操作</th></tr></thead>
@@ -4607,25 +4627,32 @@ function downloadCsv(filename:string,content:string) {
             <label>日付・店舗・スタッフ名で探す
               <input type="search" value={reviewSearch} onChange={event=>setReviewSearch(event.target.value)} placeholder="例　12/15 花野" />
             </label>
-            <label>確認する案件（{reviewMatches.length}件）
+            <label>確認する案件{directoryIncomplete?null:<>（{reviewMatches.length}件）</>}
               <select aria-label="資料・再提出の対象案件" disabled={resubmissionBusy||netPrintBusy} value={selectedAdminJobId} onChange={event=>{if(selectAdminJob(event.target.value))setReviewSearch("");}}>
                 {!selectedAdminJobId&&<option value="" disabled>案件を選んでください</option>}
-                {selectedAdminJobId&&!reviewMatches.some(job=>job.id===selectedAdminJobId)&&<option value={selectedAdminJobId} disabled>選択中の案件は検索結果にありません</option>}
+                {selectedAdminJobId&&!reviewMatches.some(job=>job.id===selectedAdminJobId)&&<option value={selectedAdminJobId} disabled>{directoryIncomplete?"すべての案件を確認できていません":"選択中の案件は検索結果にありません"}</option>}
                 {reviewMatches.map(job=><option key={job.id} value={job.id}>{job.workDate}　{job.storeName}　{job.assignedStaffName||"担当未定"}　{job.makerName}</option>)}
               </select>
             </label>
             {visibleReviewJob&&<div className="review-current" role="status"><strong>選択中</strong>　{visibleReviewJob.workDate}　{visibleReviewJob.storeName}　{visibleReviewJob.assignedStaffName||"担当未定"}　{visibleReviewJob.makerName}</div>}
             {reviewSearch&&<button type="button" className="ghost" onClick={()=>setReviewSearch("")}>絞り込みを解除</button>}
-            {reviewSearch&&<p role="status">{reviewMatches.length?"案件を選ぶと、下の履歴が切り替わります。":"該当する案件がありません。名前や日付を短くしてみてください。"}</p>}
+            {reviewSearch&&(!directoryIncomplete||reviewMatches.length>0)&&<p role="status">{reviewMatches.length?"案件を選ぶと、下の履歴が切り替わります。":"該当する案件がありません。名前や日付を短くしてみてください。"}</p>}
           </div>
         </div>
         {selectedAdminJobId&&reviewMatches.some(job=>job.id===selectedAdminJobId)?<>
         <details className="print-settings"><summary>ネットプリント番号の確認・変更</summary>
+          {!printKnown&&<p className="directory-notice" role="alert">保存済みの番号を確認できません。案件一覧を更新してください。</p>}
+          {printKnown&&directoryIncomplete&&printChanged&&<p className="directory-notice" role="status">最新の番号を確認できるまで、入力した番号は保存できません。</p>}
+          {printKnown&&!directoryIncomplete&&printConflict&&<div className="directory-notice" role="alert">保存済みの番号が変わりました。最新の番号を確認してください。{" "}
+            <button type="button" className="ghost" onClick={()=>setPrintDraft(null)}>入力を破棄して最新の番号を表示</button></div>}
         <div className="netprint-inputs">
-          {netPrintNumbers.map((value, index) => (
-            <input key={index} value={value} disabled={netPrintBusy} onChange={(event) => setNetPrintNumbers((current) => current.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} placeholder={`番号${index + 1}`} />
+          {printInputValues.map((value,index)=>(
+            <input key={index} value={value} disabled={netPrintBusy||!printKnown||printConflict}
+              aria-label={"ネットプリント番号"+(index+1)} placeholder={"番号"+(index+1)}
+              onChange={event=>setPrintDraft({user,jobId:selectedAdminJobId,original:savedPrintKey,
+                values:printInputValues.map((item,i)=>i===index?event.target.value:item)})} />
           ))}
-          <button onClick={saveNetPrint} disabled={netPrintBusy} aria-busy={netPrintBusy}>{netPrintBusy?"保存中…":"番号を保存してスタッフに知らせる"}</button>
+          <button onClick={directoryIncomplete?undefined:saveNetPrint} disabled={directoryIncomplete||netPrintBusy||!netPrintNumbers} aria-busy={netPrintBusy}>{netPrintBusy?"保存中…":"番号を保存してスタッフに知らせる"}</button>
         </div>
         </details>
         <div className="review-switch" role="group" aria-label="確認する提出物">
@@ -4634,7 +4661,7 @@ function downloadCsv(filename:string,content:string) {
         </div>
         <h3>{resubmitType==="report"?"報告書":"売場写真"}の提出履歴</h3>
         <p>撮り直しをお願いするときは、対象のファイルを選びます。</p>
-        <Suspense fallback={<p role="status">提出履歴の表示を準備中…</p>}><AdminSubmissionTimeline resubmitType={resubmitType} timelineReady={timelineReady} timelineBusy={timelineBusy} timelineStatus={timelineStatus} submissionTimeline={submissionTimeline} selectedSourceFile={selectedSourceFile} resubmissionBusy={resubmissionBusy} setSelectedSourceFile={setSelectedSourceFile} loadSubmissionTimeline={loadSubmissionTimeline}/></Suspense>
+        <Suspense fallback={<p role="status">提出履歴の表示を準備中…</p>}><AdminSubmissionTimeline resubmitType={resubmitType} timelineReady={timelineReady} timelineBusy={timelineBusy} timelineStatus={timelineStatus} submissionTimeline={submissionTimeline} selectedSourceFile={selectedSourceFile} resubmissionBusy={resubmissionBusy} setSelectedSourceFile={setSelectedSourceFile} loadSubmissionTimeline={preview=>loadSubmissionTimeline(preview,selectedSourceFile)}/></Suspense>
         <h3 className="request-heading">再提出をお願いする理由</h3>
         <div className="resubmit-options">
 
@@ -4665,7 +4692,7 @@ function downloadCsv(filename:string,content:string) {
         {comparison && (
           <Suspense fallback={<p role="status">比較画面を読込中…</p>}><AdminComparisonPanel comparison={comparison} closeComparison={closeComparison}/></Suspense>
         )}
-        </>:<p role="status">上の一覧から確認する案件を選んでください。</p>}
+        </>:reviewMatches.length>0?<p role="status">上の一覧から確認する案件を選んでください。</p>:null}
       </section></WorkspacePanel>
 
       <WorkspacePanel view="invites" activeView={workspaceView} visitedViews={visitedViews} group="operations" active={workspace} visited={visitedWorkspaces} ready={operationsPanelReady("invites")}><section className="panel">

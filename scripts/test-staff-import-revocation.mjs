@@ -73,7 +73,7 @@ for(const role of ['staff',undefined]){const h=setup();await assert.rejects(h.ap
  const h=setup(),app=fs.readFileSync('apps/admin/src/App.tsx','utf8'),from=app.indexOf('  async function runStaffSync()'),to=app.indexOf('  async function previewSheetSync()',from);assert.ok(from>=0&&to>from);
  const ui={messages:[],busy:false,refreshes:0},ctx={Error,window:{confirm:()=>true},firebaseConfigured:true,functions:{},httpsCallable:(_f,name)=>async()=>{assert.equal(name,'syncStaffDirectoryReadOnly');return {data:await h.run()};},setStaffSyncSummary:()=>{},setMessage:v=>ui.messages.push(v),setStaffSyncBusy:v=>ui.busy=v,loadStaff:async()=>{ui.refreshes++;}};
  runInNewContext(compile(app.slice(from,to)),ctx);h.state.onRevoke=()=>{throw Error('Synthetic Auth failure');};await ctx.runStaffSync();assert.match(ui.messages.at(-1),/再実行/);assert.equal(ui.busy,false);assert.equal(ui.refreshes,0);
- delete h.state.onRevoke;await ctx.runStaffSync();assert.match(ui.messages.at(-1),/同期が完了/);assert.equal(ui.refreshes,1);cases++;
+ delete h.state.onRevoke;await ctx.runStaffSync();assert.equal(ui.messages.at(-1),'名簿をアプリに反映しました。');assert.equal(ui.refreshes,1);cases++;
 }
 for (const mode of ['removed','missing','manual']) for(const fault of ['company','staff','missing','hash','number-uid','path-uid','string-list']) {
  const h=setup(mode),identityPath='authIdentities/uid-old',profilePath='staffProfiles/'+h.staffId;
@@ -266,8 +266,9 @@ for(const scenario of ['complete','read-failed','missing-tab','bad-row']){
  const ui={summary:'',message:'',busy:false},ctx={Error,firebaseConfigured:true,functions:{},httpsCallable:(_f,name)=>async()=>{assert.equal(name,'previewStaffImport');return {data:await h.api.previewStaffImport(h.request)};},setStaffSyncSummary:v=>ui.summary=v,setMessage:v=>ui.message=v,setStaffSyncBusy:v=>ui.busy=v};
  runInNewContext(compile(app.slice(from,to)),ctx);await ctx.previewStaffSync();
  assert.equal(ui.busy,false);assert.equal(h.state.writes,0);assert.deepEqual(h.state.revoked,[]);
- if(scenario==='complete'){assert.match(ui.message,/プレビューが完了/);assert.doesNotMatch(ui.summary,/要確認/);}
- else{assert.match(ui.message,/確認が必要/);assert.match(ui.summary,/要確認/);assert.doesNotMatch(ui.message,/プレビューが完了/);h=setup();await ctx.previewStaffSync();assert.match(ui.message,/プレビューが完了/);assert.doesNotMatch(ui.summary,/要確認/);}
+ const previewComplete='名簿を読み込みました。アプリへの反映はまだです。';
+ if(scenario==='complete'){assert.equal(ui.message,previewComplete);assert.doesNotMatch(ui.summary,/要確認/);}
+ else{assert.match(ui.message,/確認が必要/);assert.match(ui.summary,/要確認/);assert.doesNotMatch(ui.message,/名簿を読み込みました/);h=setup();await ctx.previewStaffSync();assert.equal(ui.message,previewComplete);assert.doesNotMatch(ui.summary,/要確認/);}
  cases++;
 }
 

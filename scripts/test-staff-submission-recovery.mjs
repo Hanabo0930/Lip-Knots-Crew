@@ -767,7 +767,7 @@ if(process.env.LKC_SUBMISSION_POLL_LOAD_EVIDENCE){
  let refreshes=0;
  const report={id:'r',kind:'report',title:'報告書を提出',body:'',priority:'normal'};
  const render=(source,tasks,pending=false)=>{
-  const ctx={React:react,submissions:tasks.filter(t=>t.kind==='report'),filteredTasks:tasks,onlySubmissions:false,taskDataSource:source,businessDataFallback:null,businessRefreshing:false,taskRefreshPending:pending,homeHeadingRef:{},tasks,visibleTasks:tasks,taskSummary:'未対応',showAllTasks:false,submissionEditPending:false,isPending:()=>false,firebaseConfigured:true,refreshHomeTasks:()=>refreshes++};
+  const ctx={businessDate:'2026-12-27',React:react,submissions:tasks.filter(t=>t.kind==='report'),filteredTasks:tasks,onlySubmissions:false,taskDataSource:source,businessDataFallback:null,businessRefreshing:false,taskRefreshPending:pending,homeHeadingRef:{},tasks,visibleTasks:tasks,taskSummary:'未対応',showAllTasks:false,submissionEditPending:false,isPending:()=>false,firebaseConfigured:true,refreshHomeTasks:()=>refreshes++};
   runInNewContext(ts.transpileModule(app.slice(app.indexOf('const dueTime='),app.indexOf('function CrewMenuIcon(')),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+code,ctx);
   const nodes=[];
   const walk=node=>{if(Array.isArray(node)){node.forEach(walk);return;}if(node&&typeof node==='object'){nodes.push(node);walk(node.children);}};

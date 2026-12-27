@@ -269,7 +269,9 @@ assert.match(app,/isPending\("task-job"\)\|\|isPending\("uploadSubmission"\)/);
 const cleanupStart=app.indexOf('  async function finishSubmittedDraft(');
 const uploadStart=app.indexOf('  async function uploadSubmission()',cleanupStart);
 const receiptStart=app.indexOf('        const cleanup=await finishSubmittedDraft(',uploadStart);
-const receiptEnd=app.indexOf('      },{setMessage:value',receiptStart);
+// 下書きの整理から処理状況の照会までを検査し、外側の二重送信防止の呼び出しは含めない。
+const receiptEnd=app.indexOf('        };',receiptStart);
+assert.match(app.slice(receiptEnd),/^        };\s*return photoReplacement\?withPhotoUploadLock\(draftKey,submit\):submit\(\);/);
 assert.ok(cleanupStart>=0&&uploadStart>cleanupStart&&receiptStart>uploadStart&&receiptEnd>receiptStart);
 const cleanupCode=ts.transpileModule(
   app.slice(cleanupStart,uploadStart)+'async function finish(){'+app.slice(receiptStart,receiptEnd)+'}',

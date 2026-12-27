@@ -31,7 +31,7 @@ const CreateSchema = z.object({
   expectedDateKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   receiptOnly: z.boolean().default(false),
   jobId: z.string().min(1),
-  type: z.enum(["report", "sales_floor"]),
+  type: z.enum(["report", "sales_floor", "sales_floor_replacement_lookup", "sales_floor_replacement_v2"]),
   purpose: z.enum(["initial", "additional", "replacement"]).default("initial"),
   resubmissionRequestId: z.string().trim().min(1).nullish().transform(value => value ?? undefined),
   files: z.array(z.object({
@@ -40,7 +40,12 @@ const CreateSchema = z.object({
     contentType: z.string().min(1).max(120).refine(value => value === "application/pdf" || /^image\/[^\s/;]+$/.test(value), { message: "画像またはPDFを選択してください。" }),
     size: z.number().int().positive().max(50 * 1024 * 1024),
   })).min(1).max(20),
-});
+}).transform(({ type, ...input }) => ({
+  ...input,
+  type: type === "report" ? "report" as const : "sales_floor" as const,
+  photoLookup: type === "sales_floor_replacement_lookup",
+  photoProtocol: type === "sales_floor_replacement_v2",
+}));
 
 // 再提出の照合は既存の受付で行い、照合だけでは送信先を発行しない。
 type UploadInput = z.infer<typeof CreateSchema>;
@@ -97,9 +102,8 @@ export const createUploadSession = onCall(async (request) => {
   const session = requireAuth(request);
   if (session.token.role !== "staff") throw new HttpsError("permission-denied", "スタッフ権限が必要です。");
   // 旧版は未知の種別を拒否する。照合要求が新規受付になるのを防ぐ。
-  const photoLookup = request.data?.type === "sales_floor_replacement_lookup";
-  const photoProtocol = request.data?.type === "sales_floor_replacement_v2";
-  const input = CreateSchema.parse(photoLookup || photoProtocol ? {...request.data,type:"sales_floor"} : request.data);
+  const input = CreateSchema.parse(request.data);
+  const { photoLookup, photoProtocol } = input;
   if ((photoLookup || photoProtocol) && (input.purpose !== "replacement" || !input.resubmissionRequestId ||
       input.resubmissionRequestId.includes("/") || !input.jobId.trim() || input.jobId.includes("/") ||
       input.expectedDateKey === undefined || input.expectedRevision === undefined || input.files.some(file => !file.contentSha256) ||
@@ -114,14 +118,23 @@ export const createUploadSession = onCall(async (request) => {
   if (await submissionTransferPaused(companyId)) throw new HttpsError("failed-precondition", "提出転送を一時停止しています。再開後に同じ提出を確認してください。");
   const staffId = staffFromClaims(session.token);
   if (input.clientRequestId && input.files.some(file => !file.contentSha256)) throw new HttpsError("invalid-argument", "再試行用のファイル確認情報が不足しています。");
+  // 照合だけのときも、新規受付と同じ担当・勤務確定・提出条件を確認する。
+  function assertCurrentJob(job: Record<string, unknown>) {
+    if (job.companyId !== companyId || job.assignedStaffId !== staffId) {
+      throw new HttpsError("permission-denied", "この案件へ提出できません。");
+    }
+    if (job.cancelled === true || job.status === "cancelled") throw new HttpsError("failed-precondition", "キャンセル済みの案件です。");
+    if (job.status !== "assigned") throw new HttpsError("failed-precondition", "確定済みの案件だけ提出できます。");
+    assertSubmissionReadiness(job);
+  }
+  const { uid } = session;
+  const owner = { companyId, staffId, uid };
   if (photoLookup) {
-    const owner = { companyId, staffId, uid: session.uid };
     return db.runTransaction(async tx => {
-      await readActiveStaffSession(tx, owner.companyId, owner.staffId, owner.uid, session.token.auth_time, { requireIdentity: true, deviceClaims: session.token });
+      await readActiveStaffSession(tx, companyId, staffId, uid, session.token.auth_time, { requireIdentity: true, deviceClaims: session.token });
       const job = (await tx.get(db.collection("jobs").doc(input.jobId))).data();
-      if (!job || job.companyId !== owner.companyId || job.assignedStaffId !== owner.staffId ||
-          job.status !== "assigned" || job.cancelled === true) throw photoHistory();
-      assertSubmissionReadiness(job);
+      if (!job) throw photoHistory();
+      assertCurrentJob(job);
       assertSubmissionAcceptanceContext(job, input);
       const replacement = (await tx.get(db.collection("resubmissionRequests").doc(input.resubmissionRequestId!))).data();
       if (!replacement || replacement.companyId !== companyId || replacement.staffId !== staffId ||
@@ -146,7 +159,7 @@ export const createUploadSession = onCall(async (request) => {
     });
   }
   const fingerprint = uploadFingerprint(input);
-  const stableId = input.clientRequestId ? stableSubmissionId({companyId, staffId, uid:session.uid}, input.clientRequestId) : undefined;
+  const stableId = input.clientRequestId ? stableSubmissionId(owner, input.clientRequestId) : undefined;
   const submissionRef = stableId ? db.collection("submissions").doc(stableId) : db.collection("submissions").doc();
   const now = Timestamp.now();
   const deviceCredential = readStaffDeviceCredential(session.token);
@@ -167,14 +180,7 @@ export const createUploadSession = onCall(async (request) => {
       throw new HttpsError("not-found", "案件が見つかりません。");
     }
     const job = jobSnap.data() as Record<string, unknown>;
-    if (job.companyId !== companyId || job.assignedStaffId !== staffId) {
-      throw new HttpsError("permission-denied", "この案件へ提出できません。");
-    }
-
-    if (job.cancelled === true || job.status === "cancelled") throw new HttpsError("failed-precondition", "キャンセル済みの案件です。");
-
-    if (job.status !== "assigned") throw new HttpsError("failed-precondition", "確定済みの案件だけ提出できます。");
-    assertSubmissionReadiness(job);
+    assertCurrentJob(job);
 
     if (input.clientRequestId) {
       const existing = await tx.get(submissionRef);

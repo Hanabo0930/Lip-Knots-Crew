@@ -20,10 +20,12 @@ const check=(ok,label)=>{if(!ok)throw new Error('STOP_'+label)};
 const run=(bin,args,options={})=>execFileSync(bin,args,{encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:30000,...options}).trim();
 const git=(...args)=>run('git',args);
 export function guard(e){
+  const update=e.LKC_OPERATION==='update-screens';
+  if(update)check(e.GITHUB_RUN_NUMBER==='15','BATCH_ORDER');
   const expected={GITHUB_REPOSITORY:repo,GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',
     GITHUB_WORKFLOW_REF:repo+'/.github/workflows/practice-261216-deploy.yml@refs/heads/main',GITHUB_RUN_ATTEMPT:'1',
-    LKC_OPERATION:'screens',LKC_PRACTICE_DEPLOY_ENABLED:'true',LKC_SOURCE_REF:'main',LKC_REGION:'asia-northeast1',
-    LKC_CONFIRMATION:'FIRST_SCREENS_CREW_PRACTICE_261216',FINISH_REVISION:'bootstrapsession-00002-hef',
+    LKC_OPERATION:update?'update-screens':'screens',LKC_PRACTICE_DEPLOY_ENABLED:'true',LKC_SOURCE_REF:'main',LKC_REGION:'asia-northeast1',
+    LKC_CONFIRMATION:update?updateToken:'FIRST_SCREENS_CREW_PRACTICE_261216',FINISH_REVISION:'bootstrapsession-00002-hef',
     LKC_PROJECT_ID:project,LKC_PROJECT_NUMBER:number,DEPLOY_IDENTITY:account,
     PROVIDER:'projects/'+number+'/locations/global/workloadIdentityPools/crew-practice-261216/providers/github-crew'};
   for(const [k,v] of Object.entries(expected))check(e[k]===v,k);
@@ -43,7 +45,7 @@ export function bind(root){
     list.push(...files(join(root,prefix)).map(f=>prefix+f));
   }
   const key=hash(list.sort().map(p=>p+' '+hash(read(join(root,p)))+'\n').join(''));
-  check(list.length===171&&key==='05195d84ede63548eb4438686aa43e18384c2582745af0a12c9d36e71d63afc1','SOURCE');
+  check(list.length===171&&key==='0af96a13995a4806963ea348bb1112870dab3f12909c5e9d131c7ef9b04a3d5f','SOURCE');
 }
 export function applyReviewed(root){
   const patch=read(fileURLToPath(new URL('practice-ui.patch',import.meta.url)));
@@ -210,14 +212,170 @@ export async function promote(api,plans,test,recheck){
     throw e;
   }
 }
+// 第11回の公開版だけを更新する。初回の既存手順には戻さない。
+const previous=['b81a6f1143d7872c','6168378afe2441e6'];
+const baseVersion=p=>'sites/'+p.id+'/versions/'+previous[pairs.findIndex(x=>x.id===p.id)];
+const updateToken='UPDATE_BOTH_FROM_11_CREW_PRACTICE_261216';
+// 保護された練習環境にすでにある確認記録を、今回の画面更新専用に照合する。
+export function updateReceipt(e,now){
+  const r=JSON.parse(e.SCREEN_RECEIPT);
+  check(r.project===project&&r.number===number&&r.operation==='update-screens'&&
+    r.sha===e.GITHUB_SHA&&Number.isSafeInteger(r.id)&&String(r.id)===e.GITHUB_RUN_ID&&
+    r.exclusive===true&&r.cumulativeFromSetup===true&&r.prerequisitesChecked===true,'RECEIPT_TARGET');
+  check([r.pendingAt,r.costAt,r.expires].every(Number.isSafeInteger)&&r.pendingAt>0&&
+    r.pendingAt<=r.costAt&&r.costAt<=now&&r.expires<=r.pendingAt+55*60000&&r.expires>now+5*60000,'WINDOW');
+  const c=r.microJPY;
+  const values=[c.spent,c.unreported,c.remaining,c.recovery];
+  // 先に終えた23件と、残りの確認・復旧用の見込み額を省かない。
+  check(values.every(x=>Number.isSafeInteger(x)&&x>=0)&&c.spent>=23*1188000&&
+    c.unreported>=2992000&&c.remaining>=8648000&&c.recovery>=5500000&&
+    values.reduce((x,y)=>x+y,0)<=50000000,'COST');
+}
+export function priorBatches(history,jobs,verified,reviewed){
+  check(/^[a-f0-9]{40}$/.test(reviewed),'BATCH_REVISION');
+  const manifest=read(fileURLToPath(new URL('practice-batch.json',import.meta.url)),'utf8').replaceAll('\r\n','\n');
+  check(hash(manifest)==='279fc89ae1be528b61b6a553243b861f4c18e6b8cdaf29d8e2b8c53382c95f06','GROUPS');
+  const {groups}=JSON.parse(manifest);
+  const seen=new Set(),jobIds=new Set();
+  let last=0;
+  for(const n of [12,13,14]){
+    const hits=history.filter(r=>r.run_number===n);
+    check(hits.length===1,'BATCH_HISTORY');
+    const [r]=hits;
+    check(r.head_sha===reviewed&&r.head_branch==='main'&&
+      r.event==='workflow_dispatch'&&r.run_attempt===1&&r.status==='completed'&&r.conclusion==='success'&&
+      Number.isSafeInteger(r.id)&&r.id>last&&!seen.has(r.id),'BATCH_STATUS');
+    last=r.id;
+    seen.add(r.id);
+    const list=jobs(r.id).filter(j=>j.name==='practice-release');
+    check(list.length===1&&list[0].conclusion==='success'&&Number.isSafeInteger(list[0].id)&&list[0].id>0&&
+      list[0].run_id===r.id&&!jobIds.has(list[0].id),'BATCH_NOT_RELEASED');
+    jobIds.add(list[0].id);
+    check(JSON.stringify(verified(list[0].id))===JSON.stringify(groups[n-12]),'BATCH_CONTENT');
+  }
+}
+function history(e){
+  check(e.REVIEWED_SHA===e.GITHUB_SHA&&git('rev-parse','HEAD')===e.GITHUB_SHA,'HEAD');
+  const get=(path,query)=>JSON.parse(run('gh',['api','repos/'+repo+'/actions/'+path,'--jq',query]));
+  const runs=get('workflows/practice-261216-deploy.yml/runs?per_page=30',
+    '[.workflow_runs[] | {id,run_number,head_sha,head_branch,event,run_attempt,status,conclusion}]');
+  priorBatches(runs,id=>get('runs/'+id+'/jobs','[.jobs[] | {name,id,run_id,conclusion}]'),id=>{
+    const log=run('gh',['api','repos/'+repo+'/actions/jobs/'+id+'/logs'],{maxBuffer:8000000});
+    return [...log.matchAll(/^\S+Z \S+Z VERIFIED (\w+)\r?$/gm)].map(m=>m[1]);
+  },e.GITHUB_SHA);
+}
+function matchesSite(p,r){
+  return typeof r?.name==='string'&&r.name.startsWith('sites/'+p.id+'/releases/')&&
+    /^[\w-]+$/.test(r.name.split('/').at(-1))&&r.type!=='SITE_DISABLE';
+}
+async function original(api,p){
+  const live=await current(api,p);
+  // 第11回で両画面の事前確認を終えてから検証完了までの公開に限定する。
+  check(matchesSite(p,live)&&live.version?.name===baseVersion(p)&&live.message==='Crew practice first release'&&
+    Date.parse(live.releaseTime)>=Date.parse('2026-12-21T08:13:18Z')&&
+    Date.parse(live.releaseTime)<Date.parse('2026-12-21T08:13:24Z'),'BASE_CHANGED');
+  return live;
+}
+async function saved(api,p,backup){
+  const ch=await api(host+backup);
+  check(ch.name===backup&&ch.release?.version?.name===baseVersion(p)&&
+    Date.parse(ch.expireTime)>Date.now()+300000&&Date.parse(ch.expireTime)<Date.now()+3700000,'BACKUP');
+}
+async function keep(api,p,key){
+  const backup='sites/'+p.id+'/channels/'+key;
+  const ch=await api(sitePath(p)+'/channels?channelId='+key,'POST',{ttl:'3600s'});
+  check(ch.name===backup&&Date.parse(ch.expireTime)>Date.now()+300000&&
+    Date.parse(ch.expireTime)<Date.now()+3700000,'BACKUP_CHANNEL');
+  await api(host+backup+'/releases?versionName='+encodeURIComponent(baseVersion(p)),'POST',{message:'Crew previous '+key});
+  await saved(api,p,backup);
+  return backup;
+}
+async function sameRelease(api,p,r){
+  const live=await current(api,p);
+  check(matchesSite(p,live)&&live.name===r.name&&live.version?.name===r.version.name,'CONFLICT');
+}
+// 事前の両画面の照合、退避、更新、失敗時の復旧を1組で行う。
+export async function updateBoth(api,plans,test,recheck,id){
+  check(plans.length===2&&/^[1-9]\d{0,15}$/.test(id),'UPDATE');
+  const old=[],backups=[],changed=[];
+  const inspectPlan=async p=>{
+    const ch=await api(host+p.channel);
+    check(ch.name===p.channel&&ch.release?.version?.name===p.v&&ch.url===p.url&&
+      Date.parse(ch.expireTime)>Date.now()+300000,'STALE');
+  };
+  for(const [i,p] of plans.entries()){
+    check(p.id===pairs[i].id&&p.app===pairs[i].app&&p.v!==baseVersion(p)&&
+      p.v.startsWith('sites/'+p.id+'/versions/')&&/^sites\/[\w-]+\/versions\/[\w-]+$/.test(p.v)&&
+      p.channel==='sites/'+p.id+'/channels/crew-'+id&&p.url.startsWith('https://'+p.id+'--crew-'+id+'-')&&
+      /^https:\/\/[a-z0-9-]+\.web\.app$/.test(p.url),'TARGET');
+    await inspectPlan(p);
+    old.push(await original(api,p));
+  }
+  for(const [i,p] of plans.entries()){
+    await recheck();
+    await sameRelease(api,p,old[i]);
+    backups.push(await keep(api,p,'keep-'+id));
+  }
+  let pending=false;
+  try{
+    for(const [i,p] of plans.entries()){
+      await recheck();
+      for(const [j,q] of plans.entries()){
+        await saved(api,q,backups[j]);
+        await sameRelease(api,q,changed[j]?.receipt??old[j]);
+      }
+      await inspectPlan(p);
+      await sameRelease(api,p,old[i]);
+      const message='Crew practice update '+id;
+      pending=true;
+      const receipt=await api(sitePath(p)+'/releases?versionName='+encodeURIComponent(p.v),'POST',{message});
+      check(matchesSite(p,receipt)&&receipt.name!==old[i].name&&receipt.version?.name===p.v&&receipt.message===message,'RECEIPT');
+      changed.push({p,i,receipt});
+      pending=false;
+      await sameRelease(api,p,receipt);
+    }
+    for(const p of plans)await test(p,origin(p));
+    await recheck();
+    for(const {p,receipt} of changed)await sameRelease(api,p,receipt);
+  }catch(e){
+    // 応答が届かなかった更新先は書き直さない。成功の証拠がある自分の版だけを戻す。
+    let uncertain=pending;
+    for(const {p,i,receipt} of changed.reverse()){
+      try{
+        await saved(api,p,backups[i]);
+        await sameRelease(api,p,receipt);
+        const prior=await api(sitePath(p)+'/releases?versionName='+encodeURIComponent(baseVersion(p)),'POST',
+          {message:'Crew restore previous '+id});
+        check(matchesSite(p,prior)&&prior.version?.name===baseVersion(p),'RESTORE');
+        await sameRelease(api,p,prior);
+      }catch{uncertain=true}
+    }
+    for(const p of plans){
+      try{
+        const live=await current(api,p);
+        check(matchesSite(p,live)&&live.version?.name===baseVersion(p),'RESTORE_CHECK');
+      }catch{uncertain=true}
+    }
+    if(uncertain)throw new Error('STOP_RECONCILE_LIVE_BEFORE_ANY_RETRY');
+    throw e;
+  }
+}
 async function main(){
   const e=process.env;
+  if(process.argv[2]==='history'){
+    check(e.OPERATION==='update-screens'&&e.CONFIRMATION===updateToken&&e.GITHUB_REPOSITORY===repo&&
+      e.GITHUB_REF==='refs/heads/main'&&e.GITHUB_RUN_ATTEMPT==='1'&&e.GITHUB_RUN_NUMBER==='15','ORDER');
+    return history(e);
+  }
   guard(e);
+  const update=e.LKC_OPERATION==='update-screens';
+  if(update)updateReceipt(e,Date.now());
   check(git('rev-parse','HEAD')===e.GITHUB_SHA,'HEAD');
   const root=resolve(e.RUNNER_TEMP,'crew-screens');
   if(process.argv[2]==='prepare')return prepare(root);
   check(process.argv[2]==='publish','STEP');
   bind(root);
+  if(update)history(e);
   const api=client();
   const {checkIdentity}=await import('./verify.mjs');
   checkIdentity(await api('https://cloudresourcemanager.googleapis.com/v3/projects/'+project),await api(firebase));
@@ -225,7 +383,8 @@ async function main(){
   check(list.sites?.length===2&&!list.nextPageToken,'SITES');
   const configs=[];
   for(const p of pairs){
-    await firstOnly(api,p);
+    if(update)await original(api,p);
+    else await firstOnly(api,p);
     configs.push(await configuration(api,p));
   }
   const assets=pairs.map((p,i)=>build(root,p,configs[i]));
@@ -235,6 +394,7 @@ async function main(){
     const plans=[],test=(p,url)=>inspect(browser,p,url),start=Date.now();
     const recheck=()=>{
       check(Date.now()-start<420000,'TIME');
+      if(update)updateReceipt(e,Date.now());
       latest(e.GITHUB_SHA);
     };
     for(const [i,p] of pairs.entries()){
@@ -244,7 +404,8 @@ async function main(){
       console.log(p.app,'PREVIEW_OK',plan.v);
       plans.push(plan);
     }
-    await promote(api,plans,test,recheck);
+    if(update)await updateBoth(api,plans,test,recheck,e.GITHUB_RUN_ID);
+    else await promote(api,plans,test,recheck);
     console.log('BOTH_PRACTICE_SCREENS_VERIFIED');
   }finally{await browser.close()}
 }

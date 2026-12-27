@@ -3,10 +3,10 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "初回のみ。1 名簿とログイン、2 応募と確定、3 提出"
+        description: "初回の各処理、または第11回の両画面の更新（第12〜14回の完了後のみ）"
         required: true
         type: choice
-        options: [login, screens, batch-1, batch-2, batch-3]
+        options: [login, screens, batch-1, batch-2, batch-3, update-screens]
       finish_revision:
         type: string
         required: true
@@ -50,6 +50,10 @@ jobs:
           case "$OPERATION" in
             login) [[ "$CONFIRMATION" == 'DEPLOY_CREW_PRACTICE_261216' ]] ;;
             screens) [[ "$CONFIRMATION" == 'FIRST_SCREENS_CREW_PRACTICE_261216' ]] ;;
+            update-screens)
+              [[ "$CONFIRMATION" == 'UPDATE_BOTH_FROM_11_CREW_PRACTICE_261216' ]]
+              node scripts/automation/practice-261216/screens.mjs history
+              ;;
             batch-1|batch-2|batch-3) [[ "$CONFIRMATION" == "CREW_PRACTICE_261216_BATCH_${OPERATION#batch-}" ]] ;;
             *) exit 1 ;;
           esac
@@ -124,7 +128,7 @@ jobs:
           node scripts/automation/practice-261216/verify.mjs verify
 
   screens:
-    if: inputs.operation == 'screens'
+    if: inputs.operation == 'screens' || inputs.operation == 'update-screens'
     needs: review
     runs-on: ubuntu-latest
     timeout-minutes: 18
@@ -144,7 +148,7 @@ jobs:
       FINISH_REVISION: ${{ inputs.finish_revision }}
       LKC_REGION: asia-northeast1
       LKC_SOURCE_REF: main
-      LKC_OPERATION: screens
+      LKC_OPERATION: ${{ inputs.operation }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -154,6 +158,8 @@ jobs:
         with:
           node-version: '22'
       - name: Verify pinned practice sources before authentication
+        env:
+          SCREEN_RECEIPT: ${{ inputs.operation == 'update-screens' && vars.LKC_PRACTICE_RELEASE_RECEIPT || '' }}
         run: |
           set -euo pipefail
           node scripts/automation/practice-261216/screens.mjs prepare
@@ -175,6 +181,7 @@ jobs:
       - name: Preview both sites and release only the checked versions
         env:
           GH_TOKEN: ${{ github.token }}
+          SCREEN_RECEIPT: ${{ inputs.operation == 'update-screens' && vars.LKC_PRACTICE_RELEASE_RECEIPT || '' }}
         run: node scripts/automation/practice-261216/screens.mjs publish
 
   practice-release:

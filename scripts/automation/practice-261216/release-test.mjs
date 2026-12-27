@@ -33,13 +33,17 @@ for(const n of [1,2,3]){
  for(const change of [{approval:[]},{approval:[{...approved,state:'rejected'}]},{head:'b'.repeat(40)},
      {run:{...proof.run,run_attempt:2}},{ci:{...proof.ci,conclusion:'failure'}}])assert.throws(()=>check({},change));
  // 先に処理した組の見込み額を繰り越し、合計の境界と許可の再利用を検査。
- const commit={sha,parents:[{sha:'6590091625428b654fed77238d97cbd581cbfafb'},{sha:'c'.repeat(40)}]};
+ const source={sha:'c'.repeat(40),tree:{sha:'e'.repeat(40)},parents:[{sha:'aa9ea235ecfa4881ca30b6b60639057db09cf86d'}]};
+ const commit={sha,parents:[{sha:'0aa3e24f421eb0893793eadf39b76b448e2545f6'},{sha:source.sha}],tree:source.tree};
  const run={...proof.run,run_number:11+n};
  const remaining=groups.slice(n-1).flat().length;
  const costs={spent:(23-remaining)*1188000,unreported:2992000,recovery:5500000,
    remaining:8648000,perMinute:1188000,buildSeconds:60*remaining,freeSeconds:0};
- const initial={initialRelease:true,cumulativeFromSetup:true,fullBuildPrice:true,sharedUsageChecked:false};
- const once=(fields={},extra={},context={})=>check({...initial,microJPY:{...costs,...fields},...extra},{commit,run,...context});
+ const initial={initialRelease:true,cumulativeFromSetup:true,fullBuildPrice:true,sharedUsageChecked:false,sourceHead:source.sha,sourceTree:source.tree.sha};
+ const once=(fields={},extra={},context={})=>check({...initial,microJPY:{...costs,...fields},...extra},{commit,source,run,...context});
+ for(const delta of [{sourceHead:null},{sourceTree:'f'.repeat(40)}])assert.throws(()=>once({},delta));
+ for(const delta of [{source:{...source,parents:[{sha}]}},{source:{...source,tree:{sha}}},{commit:{...commit,tree:{sha}}}])
+   assert.throws(()=>once({},{},delta));
  once();
  once({remaining:14184000});
  for(const delta of [{remaining:14184001},{freeSeconds:1},{buildSeconds:60*remaining-1},
@@ -51,7 +55,7 @@ for(const n of [1,2,3]){
     assert.throws(()=>once({},{},context));
  if(n>1)assert.throws(()=>once({spent:costs.spent-1}));
  for(const field of ['unreported','recovery','remaining'])assert.throws(()=>once({[field]:costs[field]-1}));
- const firstRelease={...proof,commit,run,receipt:{...receipt,...initial,microJPY:costs}};
+ const firstRelease={...proof,commit,source,run,receipt:{...receipt,...initial,microJPY:costs}};
  const planned=groups[n-1];
  async function simulate(fault){
    const writes=[],done=[],rows=structuredClone(existing);
@@ -100,4 +104,4 @@ for(const n of [1,2,3]){
  await simulate();
 }
 assert.equal(new Set(existing.map(x=>x.name)).size,24);
-console.log('PRACTICE_SIMULATION_OK groups=3 functions=23 rejected=116');
+console.log('PRACTICE_SIMULATION_OK groups=3 functions=23 revision_checks=15');

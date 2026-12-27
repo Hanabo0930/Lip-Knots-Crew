@@ -269,7 +269,9 @@ assert.match(app,/isPending\("task-job"\)\|\|isPending\("uploadSubmission"\)/);
 const cleanupStart=app.indexOf('  async function finishSubmittedDraft(');
 const uploadStart=app.indexOf('  async function uploadSubmission()',cleanupStart);
 const receiptStart=app.indexOf('        const cleanup=await finishSubmittedDraft(',uploadStart);
-const receiptEnd=app.indexOf('      },{setMessage:value',receiptStart);
+// 下書きの整理から処理状況の照会までを検査し、外側の二重送信防止の呼び出しは含めない。
+const receiptEnd=app.indexOf('        };',receiptStart);
+assert.match(app.slice(receiptEnd),/^        };\s*return photoReplacement\?withPhotoUploadLock\(draftKey,submit\):submit\(\);/);
 assert.ok(cleanupStart>=0&&uploadStart>cleanupStart&&receiptStart>uploadStart&&receiptEnd>receiptStart);
 const cleanupCode=ts.transpileModule(
   app.slice(cleanupStart,uploadStart)+'async function finish(){'+app.slice(receiptStart,receiptEnd)+'}',
@@ -767,7 +769,7 @@ if(process.env.LKC_SUBMISSION_POLL_LOAD_EVIDENCE){
  let refreshes=0;
  const report={id:'r',kind:'report',title:'報告書を提出',body:'',priority:'normal'};
  const render=(source,tasks,pending=false)=>{
-  const ctx={React:react,submissions:tasks.filter(t=>t.kind==='report'),filteredTasks:tasks,onlySubmissions:false,taskDataSource:source,businessDataFallback:null,businessRefreshing:false,taskRefreshPending:pending,homeHeadingRef:{},tasks,visibleTasks:tasks,taskSummary:'未対応',showAllTasks:false,submissionEditPending:false,isPending:()=>false,firebaseConfigured:true,refreshHomeTasks:()=>refreshes++};
+  const ctx={businessDate:'2026-12-27',React:react,submissions:tasks.filter(t=>t.kind==='report'),filteredTasks:tasks,onlySubmissions:false,taskDataSource:source,businessDataFallback:null,businessRefreshing:false,taskRefreshPending:pending,homeHeadingRef:{},tasks,visibleTasks:tasks,taskSummary:'未対応',showAllTasks:false,submissionEditPending:false,isPending:()=>false,firebaseConfigured:true,refreshHomeTasks:()=>refreshes++};
   runInNewContext(ts.transpileModule(app.slice(app.indexOf('const dueTime='),app.indexOf('function CrewMenuIcon(')),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+code,ctx);
   const nodes=[];
   const walk=node=>{if(Array.isArray(node)){node.forEach(walk);return;}if(node&&typeof node==='object'){nodes.push(node);walk(node.children);}};

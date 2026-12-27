@@ -1,4 +1,4 @@
-import {useId,useMemo,useState} from 'react';
+import {useEffect,useId,useMemo,useRef,useState} from 'react';
 import {adjacentMonth,monthCalendar,type CalendarShift} from './monthly-shift-calendar';
 import {localDateKey} from './job-list';
 import {staffReservationConfirmed} from './job-list';
@@ -6,6 +6,12 @@ import './monthly-shift-calendar.css';
 const label=(value:unknown,fallback='確認中')=>typeof value==='string'&&value.trim()?value:fallback;
 export default function MonthlyShiftCalendar<T extends CalendarShift>({jobs,onSelect,today=localDateKey()}:{jobs:T[];onSelect:(job:T)=>void;today?:string}){
   const [month,setMonth]=useState(today.slice(0,7)),[selectedDay,setSelectedDay]=useState('');
+  const detail=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    if(!selectedDay)return;
+    detail.current?.focus({preventScroll:true});
+    detail.current?.scrollIntoView({block:"nearest"});
+  },[selectedDay]);
   const heading=useId();
   const state=useMemo(()=>{try{return {value:monthCalendar(jobs,month),error:''};}catch(error){return {value:null,error:error instanceof Error&&error.message==='同じ案件が重複しています。「シフトを更新」で確認してください。'?error.message:'カレンダーを確認できません。「シフトを更新」を押してください。'};}},[jobs,month]);
   const changeMonth=(offset:number)=>{setMonth(adjacentMonth(month,offset));setSelectedDay('');};
@@ -18,18 +24,22 @@ export default function MonthlyShiftCalendar<T extends CalendarShift>({jobs,onSe
       <button className="secondary" onClick={()=>changeMonth(1)} disabled={month==='9999-12'} aria-label="次の月を表示">翌月</button>
       <button className="secondary" onClick={()=>{setMonth(today.slice(0,7));setSelectedDay('');}}>今月</button>
     </div>
-    <p>確認済みの勤務を表示します。確認中の応募と取り消した勤務は表示されません。</p>
-    <p className="muted">読み込んだ分のみ表示中。続きや過去の勤務は下の一覧から確認できます。</p>
+    <p>件数のある日を押すと、店舗と時間が分かります。</p>
+    <p className="muted">読み込んだ分のみ表示中。続きは下の一覧で確認できます。</p>
     {state.error?<p role="alert">{state.error}</p>:state.value&&<>
       <table aria-labelledby={heading}><thead><tr>{['日','月','火','水','木','金','土'].map(day=><th scope="col" key={day}>{day}</th>)}</tr></thead>
         <tbody>{Array.from({length:state.value.days.length/7},(_,week)=><tr key={week}>{state.value!.days.slice(week*7,week*7+7).map((date,index)=>{
           const shifts=date?state.value!.jobs.get(date)??[]:[];
           return <td key={date??`blank-${index}`} aria-current={date===today?'date':undefined}>
-            {date&&<><span>{Number(date.slice(-2))}</span>{shifts.length>0&&<button className="calendar-day-shifts" onClick={()=>setSelectedDay(date)} aria-pressed={selectedDay===date} aria-label={`${date}の勤務予定 ${shifts.length}件を表示`}>{shifts.length}件</button>}</>}
+            {date&&(shifts.length>0
+              ? <button className="calendar-day-shifts" onClick={()=>setSelectedDay(date)} aria-pressed={selectedDay===date} aria-label={`${date}の勤務予定 ${shifts.length}件を表示`}>
+                  <span>{Number(date.slice(-2))}</span><small>{shifts.length}件</small>
+                </button>
+              : <span>{Number(date.slice(-2))}</span>)}
           </td>;
         })}</tr>)}</tbody>
       </table>
-      {selectedDay&&<section className="calendar-day-details" aria-label={`${selectedDay}の勤務予定`} aria-live="polite">
+      {selectedDay&&<section className="calendar-day-details" ref={detail} tabIndex={-1} aria-label={`${selectedDay}の勤務予定`} aria-live="polite">
         <h4>{selectedDay}の勤務予定</h4>
         {selected.map(job=><article key={job.id}>
           <h4>{label(job.storeName,'店舗確認中')}</h4>

@@ -5,12 +5,22 @@ const failure = () => new Error("提出の再試行記録を保存できませ�
 async function digest(value: BufferSource): Promise<string> {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", value)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
-export async function prepareSubmissionAttempt(
-  draftKey: string, files: File[], contentTypes: string[], isCurrent: () => boolean = () => true, expectedRevision?: number, expectedDateKey?: string
-): Promise<SubmissionAttempt> {
-  if (!draftKey || !files.length || files.length > 20 || contentTypes.length !== files.length || !crypto.subtle || !navigator.locks) throw failure();
-  if (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) throw failure();
-  if (expectedDateKey !== undefined && !validDate(expectedDateKey)) throw failure();
+export const photoReceiptHistoryError = () => new Error("元の写真受付を照合できません。選択した写真は保持しています。送信せず提出履歴を確認してください。");
+const validRequestId = (value: unknown): value is string => typeof value === "string" &&
+  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value);
+
+// 別タブから同じ依頼へ同時に写真を送らない。照合から送信・下書きの整理まで保持する。
+export async function withPhotoUploadLock<T>(draftKey: string, submit: () => Promise<T>): Promise<T> {
+  if (!draftKey || !navigator.locks || !crypto.subtle) throw photoReceiptHistoryError();
+  const key = "lkc.photoUpload:" + await digest(new TextEncoder().encode(draftKey));
+  return navigator.locks.request(key, { mode: "exclusive", ifAvailable: true }, lock => {
+    if (!lock) throw new Error("別の画面でこの写真を送っています。選択した写真は残っています。提出履歴を確認してください。");
+    return submit();
+  });
+}
+
+async function hashSubmissionFiles(files: File[], isCurrent: () => boolean): Promise<string[]> {
+  if (!files.length || files.length > 20 || !crypto.subtle) throw failure();
   const contentHashes: string[] = [];
   for (const file of files) {
     if (!isCurrent()) throw new Error("ログイン状態が変わったため送信を中止しました。");
@@ -18,14 +28,103 @@ export async function prepareSubmissionAttempt(
     // 50MBを20個まとめてメモリへ展開しない。
     contentHashes.push(await digest(await file.arrayBuffer()));
   }
-  const fingerprint = await digest(new TextEncoder().encode(JSON.stringify([draftKey, files.map((file, index) => [file.name, file.size, contentTypes[index], contentHashes[index]])])));
-  const storageKey = "lkc.submissionAttempt.v1:" + fingerprint;
+  return contentHashes;
+}
+
+type PhotoReceiptLookup = { state: "new" } | { state: "resume"; submissionId: string; order: number[]; clientRequestId?: string };
+
+function readPhotoReceiptLookup(value: unknown, count: number): PhotoReceiptLookup {
+  const receipt = value as PhotoReceiptLookup | null;
+  if (receipt?.state === "new") {
+    if (Array.isArray(receipt) || !Object.hasOwn(receipt, "state") || Object.keys(receipt).length !== 1) {
+      throw photoReceiptHistoryError();
+    }
+    return { state: "new" };
+  }
+  if (receipt?.state !== "resume" || typeof receipt.submissionId !== "string" || !/^submission_[a-f0-9]{64}$/.test(receipt.submissionId) ||
+      (receipt.clientRequestId !== undefined && !validRequestId(receipt.clientRequestId)) ||
+      !Array.isArray(receipt.order) || receipt.order.length !== count ||
+      new Set(receipt.order).size !== count || Array.from(receipt.order).some(index => !Number.isInteger(index) || index < 0 || index >= count)) {
+    throw photoReceiptHistoryError();
+  }
+  return receipt;
+}
+
+export async function preparePhotoUpload(
+  draftKey: string, selected: File[], contentType: (file: File) => string, isCurrent: () => boolean,
+  revision: number, dateKey: string, context: Pick<SubmissionUploadRequest, "jobId" | "type" | "purpose" | "resubmissionRequestId">,
+  owner: { companyId: string; staffId: string; uid: string | undefined },
+  lookup: (input: unknown) => Promise<unknown>,
+) {
+  let hashes: string[];
+  let receipt: PhotoReceiptLookup;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    hashes = await hashSubmissionFiles(selected, isCurrent);
+    if (!isCurrent()) return null;
+    const files = selected.map((file, index) => ({
+      originalName: file.name, contentType: contentType(file), size: file.size, contentSha256: hashes[index],
+    }));
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(photoReceiptHistoryError()), 15_000);
+    });
+    const reply = await Promise.race([lookup({ ...context, expectedRevision: revision, expectedDateKey: dateKey, files }), deadline]);
+    receipt = readPhotoReceiptLookup(reply, selected.length);
+    if (receipt.state === "resume" && receipt.clientRequestId) {
+      const {companyId, staffId, uid} = owner;
+      if (!companyId || !staffId || !uid || receipt.submissionId !==
+          "submission_" + await digest(new TextEncoder().encode(JSON.stringify([companyId, staffId, uid, receipt.clientRequestId])))) {
+        throw photoReceiptHistoryError();
+      }
+    }
+  } catch {
+    throw photoReceiptHistoryError();
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!isCurrent()) return null;
+  const order = receipt.state === "resume" ? receipt.order : selected.map((_file, index) => index);
+  const uploadFiles = order.map(index => selected[index]);
+  const attempt = await prepareSubmissionAttempt(draftKey, uploadFiles, uploadFiles.map(contentType), isCurrent, revision, dateKey, {
+    receipt, contentHashes: order.map(index => hashes[index]),
+  });
+  return { attempt, uploadFiles, resumeId: receipt.state === "resume" ? receipt.submissionId : undefined };
+}
+
+export async function prepareSubmissionAttempt(
+  draftKey: string, files: File[], contentTypes: string[], isCurrent: () => boolean = () => true, expectedRevision?: number, expectedDateKey?: string,
+  photo?: { contentHashes: string[]; receipt: PhotoReceiptLookup },
+): Promise<SubmissionAttempt> {
+  if (!draftKey || !files.length || files.length > 20 || contentTypes.length !== files.length || !navigator.locks) throw failure();
+  if (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) throw failure();
+  if (expectedDateKey !== undefined && !validDate(expectedDateKey)) throw failure();
+  const contentHashes = photo?.contentHashes ?? await hashSubmissionFiles(files, isCurrent);
+  const descriptors = files.map((file, index) => [file.name, file.size, contentTypes[index], contentHashes[index]]);
+  const fingerprint = await digest(new TextEncoder().encode(JSON.stringify([draftKey, descriptors])));
+  const prior = photo?.receipt.state === "resume" ? photo.receipt : undefined;
+  const scoped = photo && (!prior || prior.clientRequestId !== undefined);
+  const photoSetFingerprint = scoped && await digest(new TextEncoder().encode(
+    JSON.stringify([draftKey, descriptors.map(item => JSON.stringify(item)).sort()])));
+  const storageKey = scoped
+    ? "lkc.photoSubmissionAttempt.v1:" + await digest(new TextEncoder().encode(draftKey))
+    : "lkc.submissionAttempt.v1:" + fingerprint;
   return navigator.locks.request(storageKey, { mode: "exclusive" }, () => {
     if (!isCurrent()) throw new Error("ログイン状態が変わったため送信を中止しました。");
     try {
       const existing = localStorage.getItem(storageKey);
-      const value = existing === null ? { version: 1, clientRequestId: crypto.randomUUID(), ...(expectedRevision !== undefined ? { expectedRevision } : {}), ...(expectedDateKey !== undefined ? { expectedDateKey } : {}) } : JSON.parse(existing);
-      if (value?.version !== 1 || typeof value.clientRequestId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value.clientRequestId)) throw failure();
+      if (existing === null && prior && !prior.clientRequestId) throw photoReceiptHistoryError();
+      const value = existing === null ? { version: 1, clientRequestId: prior?.clientRequestId ?? crypto.randomUUID(),
+        ...(scoped ? { photoFingerprint: fingerprint, photoSetFingerprint } : {}),
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}), ...(expectedDateKey !== undefined ? { expectedDateKey } : {}) } : JSON.parse(existing);
+      if (value?.version !== 1 || !validRequestId(value.clientRequestId)) throw failure();
+      if (scoped && (value.photoFingerprint !== fingerprint || (prior && value.clientRequestId !== prior.clientRequestId))) {
+        // 2端末で初回受付が競合したときだけ、照合済みの元番号・元順に仮記録を合わせる。
+        if (!prior?.clientRequestId || value.clientRequestId === prior.clientRequestId ||
+            value.photoSetFingerprint !== photoSetFingerprint || value.expectedRevision !== expectedRevision ||
+            value.expectedDateKey !== expectedDateKey || !/^[a-f0-9]{64}$/.test(value.photoFingerprint)) throw photoReceiptHistoryError();
+        value.clientRequestId = prior.clientRequestId;
+        value.photoFingerprint = fingerprint;
+      }
       if (value.expectedRevision !== undefined && (!Number.isSafeInteger(value.expectedRevision) || value.expectedRevision < 0)) throw failure();
       if (value.expectedDateKey !== undefined && !validDate(value.expectedDateKey)) throw failure();
       const encoded = JSON.stringify(value);
@@ -33,7 +132,7 @@ export async function prepareSubmissionAttempt(
       if (localStorage.getItem(storageKey) !== encoded) throw failure();
       return { clientRequestId: value.clientRequestId, storageKey, contentHashes, ...(value.expectedRevision !== undefined ? { expectedRevision: value.expectedRevision } : {}),
         ...(value.expectedDateKey !== undefined ? { expectedDateKey: value.expectedDateKey } : {}) };
-    } catch { throw failure(); }
+    } catch { throw photo ? photoReceiptHistoryError() : failure(); }
   });
 }
 // True means this exact receipt is confirmed absent; a newer valid receipt is preserved.
@@ -65,6 +164,7 @@ type SubmissionUploadRequest = {
   expectedDateKey: string;
   expectedRevision: number;
   receiptOnly: boolean;
+  resumeId?: string;
 };
 
 type SubmissionUploadReceipt = {
@@ -103,6 +203,7 @@ export async function readSubmissionUploadReceipt(
   const encoder = new TextEncoder();
   // Match the stable IDs generated by createUploadSession, including file order.
   const submissionId = "submission_" + await digest(encoder.encode(JSON.stringify([companyId, staffId, uid, request.clientRequestId])));
+  if (request.resumeId && (receipt.submissionId !== request.resumeId || submissionId !== request.resumeId)) throw photoReceiptHistoryError();
   if (receipt.submissionId !== submissionId) throw invalidUploadTarget();
   for (const [index, target] of receipt.files.entries()) {
     const fileId = "file_" + (await digest(encoder.encode(submissionId + "|" + index))).slice(0, 32);

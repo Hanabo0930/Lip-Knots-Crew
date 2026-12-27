@@ -43,7 +43,7 @@ export function bind(root){
     list.push(...files(join(root,prefix)).map(f=>prefix+f));
   }
   const key=hash(list.sort().map(p=>p+' '+hash(read(join(root,p)))+'\n').join(''));
-  check(list.length===171&&key==='05195d84ede63548eb4438686aa43e18384c2582745af0a12c9d36e71d63afc1','SOURCE');
+  check(list.length===171&&key==='f1af209b1bea700808d570e0da8e42f738cf5cd824191e91e6188ff744d0450b','SOURCE');
 }
 export function applyReviewed(root){
   const patch=read(fileURLToPath(new URL('practice-ui.patch',import.meta.url)));

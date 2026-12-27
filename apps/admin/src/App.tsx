@@ -5,7 +5,7 @@ import {readyManualSourceTransferIssue,validManualSourceTransferConfirmation,typ
 import {ownerPublicationGeneration,ownerPublicationPending,ownerPublicationRegion,ownerPublicationResultMessage,ownerPublicationRevokeMessage,ownerPublicationReview,ownerPublicationSourceMode,ownerPublicationStatus,type OwnerPublicationWrite} from "./owner-source-publication";
 import {currentStaffPerformanceYearRange,validStaffPerformanceRange} from "./staff-performance-range";
 import AdminAtmosphere, { LiquidOrb } from "./AdminAtmosphere";
-import AdminNavigation, { adminWorkspaces, workspaceViews, viewKey, type AdminWorkspace } from "./AdminNavigation";
+import AdminNavigation, { Icon, adminWorkspaces, workspaceViews, viewKey, type AdminWorkspace } from "./AdminNavigation";
 import { parseShiftImportPreview, previewSheetNames, type ShiftImportPreview } from "./shift-import-preview";
 import { submitNativeCreation } from "./native-creation-client";
 import { expenseReadinessMessage } from "./expense-readiness";
@@ -2820,7 +2820,7 @@ async function previewRowCreation() {
       );
       setMessage(warnings.length
         ? "スタッフ名簿の読取結果に確認が必要です。 " + warnings.join(" / ")
-        : "スタッフ名簿の読取専用プレビューが完了しました。");
+        : "名簿を読み込みました。アプリへの反映はまだです。");
     } catch (error) {
       setMessage(error instanceof Error?error.message:String(error));
     } finally {
@@ -2829,7 +2829,7 @@ async function previewRowCreation() {
   }
 
   async function runStaffSync() {
-    if (!window.confirm("マスタ・東北を読み、同じ氏名の複数メールを1アカウントへ統合します。実行しますか？")) return;
+    if (!window.confirm("「マスタ」と「東北」の内容をアプリに反映します。同じ氏名のメールアドレスはひとり分にまとめます。続けますか？")) return;
     if (!firebaseConfigured) {
       setStaffSyncSummary("デモ同期完了：298名");
       setMessage("デモ：スタッフ名簿を同期しました。");
@@ -2850,7 +2850,7 @@ async function previewRowCreation() {
       setStaffSyncSummary(
         `${data.totals?.profiles ?? 0}名 / ログイン用メール${data.totals?.emailIndexesWritten ?? 0}件`
       );
-      setMessage("スタッフ名簿の同期が完了しました。");
+      setMessage("名簿をアプリに反映しました。");
       await loadStaff();
     } catch (error) {
       setMessage(error instanceof Error?error.message:String(error));
@@ -3903,6 +3903,8 @@ function downloadCsv(filename:string,content:string) {
 
   const cancellationBusy=operationKeys.includes("cancellation");
   const netPrintBusy=operationKeys.includes("netprint:"+selectedAdminJobId);
+  // 再提出一覧は選択中の案件に限らないため、依頼ごとの勤務先を表示する。
+  const requestJobs=useMemo(()=>new Map(jobs.map(job=>[job.id,[job.workDate,job.storeName].join("　")])),[jobs]);
   if (firebaseConfigured && (!user || !adminAuthorized&&!adminShellRetained)) {
     return (
       <main className="login">
@@ -3914,7 +3916,7 @@ function downloadCsv(filename:string,content:string) {
             {!!adminAuthorizationMessage&&retryAdminTokenRef.current&&<button onClick={()=>retryAdminTokenRef.current?.()}>もう一度確認する</button>}
             <button className={!adminAuthorizationMessage||retryAdminTokenRef.current?"login-exit":undefined} onClick={() => auth && signOut(auth)}>ログアウト</button>
           </> : <>
-            <p>管理用のGoogleアカウントを選んでください。</p>
+            <p>管理用のGoogleアカウントでログインしてください。</p>
             {loginMessage&&<p role="alert">{loginMessage}</p>}
             <button onClick={login} disabled={loginBusy}>{loginBusy?"ログイン中…":"Googleでログイン"}</button>
           </>}
@@ -3951,8 +3953,8 @@ function downloadCsv(filename:string,content:string) {
       </header>
       <AdminNavigation workspace={workspace} view={workspaceView} onSelect={openWorkspace}/>
       <div className="workspace-content">
-      {!firebaseConfigured&&<div className="demo-mode-banner"><strong>練習用の見本</strong><small lang="en">LIVE DEMO v5.6</small><span>ここでの操作は送信されません。</span></div>}
-      {message && <div className="message">{userMessage(message)}{shiftPreview&&(workspace!=="jobs"||workspaceView!=="import")&&<button className="ghost" onClick={()=>{openWorkspace("jobs","import");requestAnimationFrame(()=>{const panel=document.getElementById("shift-import");panel?.focus({preventScroll:true});panel?.scrollIntoView({block:"start"});});}}>シフト表の読み取り結果を見る</button>}</div>}
+      {!firebaseConfigured&&<div className="demo-mode-banner" data-version="LIVE DEMO v5.6"><strong>練習用の見本</strong><span>ここでの操作は送信されません。</span></div>}
+      {message && <div className="message" role="status">{userMessage(message)}{shiftPreview&&(workspace!=="jobs"||workspaceView!=="import")&&<button className="ghost" onClick={()=>{openWorkspace("jobs","import");requestAnimationFrame(()=>{const panel=document.getElementById("shift-import");panel?.focus({preventScroll:true});panel?.scrollIntoView({block:"start"});});}}>シフト表の読み取り結果を見る</button>}</div>}
       {productionBlocked && (
         <div className={`production-stop-banner ${productionControl?.control.emergencyLock ? "locked" : "waiting"}`}>
           <strong>{productionControl?.control.emergencyLock ? "全体停止ロック作動中" : "本番公開ロック中"}</strong>
@@ -3961,9 +3963,11 @@ function downloadCsv(filename:string,content:string) {
       )}
       <div className="workspace-heading" data-workspace={workspace} data-section={workspaceView}>
         <div><div className="workspace-breadcrumb">管理画面 <span>/</span> {adminWorkspaces.find(item=>item.id===workspace)?.label}</div>
-        <h1 id="workspace-heading" tabIndex={-1}>{workspaceViews[workspace].find(item=>item.id===workspaceView)?.label}</h1>
+        <h1 id="workspace-heading" tabIndex={-1}>{workspace==="submissions"&&workspaceView==="review"?"提出物の確認":workspaceViews[workspace].find(item=>item.id===workspaceView)?.label}</h1>
         <p className="workspace-description">{workspaceViews[workspace].find(item=>item.id===workspaceView)?.description}</p></div>
-        {workspace==="jobs"&&workspaceView==="list"&&<button className="ghost" onClick={()=>openWorkspace("jobs","import")}>シフト表を確認する <span aria-hidden="true">↗</span></button>}
+        {workspace==="jobs"&&workspaceView==="list"&&<button className="ghost" onClick={()=>openWorkspace("jobs","import")}>シフト表を確認する <span aria-hidden="true">→</span></button>}
+        {workspace==="staff"&&workspaceView==="directory"&&<button type="button" onClick={()=>openWorkspace("operations","staff-sync")}>名簿を取り込む <span aria-hidden="true">→</span></button>}
+        {workspace==="submissions"&&workspaceView==="review"&&<button type="button" className="ghost" onClick={()=>openWorkspace("submissions","weekly")}>週ごとの回収 <span aria-hidden="true">→</span></button>}
         <LiquidOrb/>
       </div>
       {workspace==="operations"&&firebaseConfigured&&operationsReadIndexes(workspaceView).length>0&&operationsLoadState!=="ready"&&<section className="panel" role="status">
@@ -3977,7 +3981,7 @@ function downloadCsv(filename:string,content:string) {
           </div>
           <strong>{syncSummary}</strong>
         </div>
-        <label>対象月（空欄は取込設定の範囲）<input type="month" value={shiftPreviewMonth} disabled={syncBusy} onChange={event=>{setShiftPreviewMonth(event.target.value);setShiftPreview(null);setSyncSummary("未実行");}}/></label>
+        <label>取り込む月（空欄なら設定済みの期間）<input type="month" value={shiftPreviewMonth} disabled={syncBusy} onChange={event=>{setShiftPreviewMonth(event.target.value);setShiftPreview(null);setSyncSummary("未実行");}}/></label>
         <div className="sync-actions">
           <button className="ghost" onClick={previewSheetSync} disabled={syncBusy}>
             {syncBusy ? "処理中…" : "取り込む前に内容を見る"}
@@ -3992,27 +3996,27 @@ function downloadCsv(filename:string,content:string) {
 <WorkspacePanel view="home" activeView={workspaceView} visitedViews={visitedViews} group="overview" active={workspace} visited={visitedWorkspaces} ready={true}>
         <div className="crew-desk">
           <nav className="daily-paths" aria-label="よく使う作業">
-            <button type="button" onClick={()=>{setQueryText("");setJobListFilter("all");setJobPage(0);openWorkspace("jobs","list")}}><span>シフト管理</span><strong>案件と担当を見る</strong><small>店舗・スタッフ名で探す</small></button>
-            <button type="button" onClick={()=>openWorkspace("overview","issues")}><span>応募のあと</span><strong>名前と案内文を確認</strong><small>案件リストへの記入と文面の下書き</small></button>
-            <button type="button" onClick={()=>openWorkspace("submissions","weekly")}><span>週明けの回収</span><strong>報告書と売場写真を見る</strong><small>週ごとに提出状況を確認</small></button>
+            <button type="button" onClick={()=>{setQueryText("");setJobListFilter("all");setJobPage(0);openWorkspace("jobs","list")}}><Icon name="calendar"/><span>シフト管理</span><strong>案件と担当を見る</strong><small>日付・店舗・スタッフ名で検索</small></button>
+            <button type="button" onClick={()=>openWorkspace("overview","issues")}><Icon name="staff"/><span>応募のあと</span><strong>名前と案内文を確認</strong><small>取引先への連絡後にシフトへ反映</small></button>
+            <button type="button" onClick={()=>openWorkspace("submissions","weekly")}><Icon name="submissions"/><span>提出物の回収</span><strong>報告書と売場写真を見る</strong><small>未提出の人を週ごとに確認</small></button>
           </nav>
           <div className="desk-columns">
             <section className="desk-card">
               <h2>確認が必要なこと</h2>
-              <p role="status">{jobDirectoryBusy?"案件を読み込んでいます…":hasMoreJobs?"件数は読み込んだ分です。続きは案件一覧で確認できます。":"読み込んだ案件をもとに表示しています。"}</p>
+              <p role="status">{jobDirectoryBusy?"案件を読み込んでいます…":hasMoreJobs?"件数は読み込んだ分です。続きは案件一覧をご覧ください。":"項目を押して内容を確認できます。"}</p>
               <button type="button" onClick={()=>{setQueryText("");setJobListFilter("precontact");setJobPage(0);openWorkspace("jobs","list")}}>
-                <span>事前連絡が未確認の案件</span><strong>{jobDirectoryBusy?"確認中":unresolved+"件"}</strong></button>
+                <span>事前連絡の確認待ち</span><strong>{jobDirectoryBusy?"確認中":unresolved+"件"}</strong></button>
               <button type="button" onClick={()=>openWorkspace("submissions","review")}>
-                <span>再提出の確認待ち</span><strong>{pendingResubmissions>0?pendingResubmissions+"件":"一覧へ"}</strong></button>
+                <span>再提出の対応状況</span><strong>{pendingResubmissions>0?pendingResubmissions+"件":"一覧へ"}</strong></button>
               <button type="button" onClick={()=>openWorkspace("overview","issues")}>
                 <span>シフト表への反映を確認</span><strong>{issuesBusy?"確認中":actionableSheetIssues>0?actionableSheetIssues+"件":"一覧へ"}</strong></button>
             </section>
             <section className="desk-card desk-tools">
-              <h2>そのほかの作業</h2>
-              <button type="button" onClick={()=>openWorkspace("jobs","import")}>シフト表から取り込む</button>
-              <button type="button" onClick={()=>openWorkspace("jobs","create")}>案件を追加する</button>
-              <button type="button" onClick={()=>openWorkspace("submissions","review")}>提出物の確認・再提出の依頼</button>
-              <button type="button" onClick={()=>openWorkspace("staff","directory")}>スタッフを探す</button>
+              <h2>よく使う操作</h2>
+              <button type="button" onClick={()=>openWorkspace("jobs","import")}><Icon name="calendar"/>シフト表から取り込む</button>
+              <button type="button" onClick={()=>openWorkspace("jobs","create")}><Icon name="jobs"/>案件を追加する</button>
+              <button type="button" onClick={()=>openWorkspace("submissions","review")}><Icon name="submissions"/>提出物を確認・再提出を依頼</button>
+              <button type="button" onClick={()=>openWorkspace("staff","directory")}><Icon name="staff"/>スタッフを探す</button>
             </section>
           </div>
           <details className="desk-card desk-month">
@@ -4407,17 +4411,17 @@ function downloadCsv(filename:string,content:string) {
       <WorkspacePanel view="staff-sync" activeView={workspaceView} visitedViews={visitedViews} group="operations" active={workspace} visited={visitedWorkspaces} ready={operationsPanelReady("staff-sync")}><section className="panel sync-panel">
         <div className="sync-head">
           <div>
-            <h2>スタッフ名簿同期</h2>
-            <p>マスタ・東北だけを読み、同じ氏名の複数メールを同一アカウントへまとめます。抹消タブは参照しません。</p>
+            <h2>名簿の内容を確認</h2>
+            <p>「マスタ」と「東北」を読み込み、同じ氏名のメールアドレスをひとり分にまとめます。「抹消」は読み込みません。</p>
           </div>
           <strong>{staffSyncSummary}</strong>
         </div>
         <div className="sync-actions">
           <button className="ghost" onClick={previewStaffSync} disabled={staffSyncBusy}>
-            {staffSyncBusy ? "処理中…" : "プレビュー"}
+            {staffSyncBusy ? "処理中…" : "取り込む前に内容を見る"}
           </button>
           <button onClick={runStaffSync} disabled={staffSyncBusy}>
-            スタッフ名簿を同期
+            名簿をアプリに反映する
           </button>
         </div>
       </section></WorkspacePanel>
@@ -4429,7 +4433,7 @@ function downloadCsv(filename:string,content:string) {
   <div className="section-heading">
     <div>
       <h2>案件を追加</h2>
-      <p>同じ内容を募集人数分だけ作成します。スプシ新規行の安全処理が未有効の場合は、自動で下書き保存します。</p>
+      <p>募集人数分の案件を作成します。シフト表に行を追加できない設定のときは、下書きに保存します。</p>
     </div>
     <strong>{jobForm.slots}名分</strong>
   </div>
@@ -4473,21 +4477,21 @@ function downloadCsv(filename:string,content:string) {
 </section></WorkspacePanel>
 
       <WorkspacePanel view="list" activeView={workspaceView} visitedViews={visitedViews} group="jobs" active={workspace} visited={visitedWorkspaces} ready={true}><section className="panel job-directory">
-        <h2>案件一覧</h2>{directoryNotice}
+        <h2 className="directory-title">案件一覧</h2>{directoryNotice}
         <Suspense fallback={<p role="status">募集文の作成を準備中…</p>}><RecruitmentDraftPanel jobs={jobs.filter(job=>!ownerPublicationPending(job))} functions={functions} demo={!firebaseConfigured} entryOpen={recruitmentMailEntry}/></Suspense>
         <Suspense fallback={<p>検索を準備中…</p>}><AdminJobSearchControls queryText={queryText} jobListFilter={jobListFilter} total={jobs.length} count={filtered.length} page={jobPageView.page} onQuery={value=>{setQueryText(value);setJobPage(0);}} onFilter={value=>{setJobListFilter(value);setJobPage(0);}} onClear={()=>{setQueryText("");setJobListFilter("all");setJobPage(0);}}/></Suspense>
         <div className="table-wrap">
-          <table className="job-directory-table">
-            <thead><tr><th>日付</th><th>スタッフ</th><th>店舗・メーカー</th><th>状態</th><th>報告書</th><th>公開</th><th>操作</th></tr></thead>
+          <table className="job-directory-table" aria-label="案件の検索結果">
+            <thead><tr><th>日付</th><th>スタッフ</th><th>店舗・メーカー</th><th>状態</th><th>報告書</th><th>募集</th><th>操作</th></tr></thead>
             <tbody>
               {jobPageView.rows.map((job) => (
                 <tr key={job.id} className={isCancelledJob(job) ? "cancelled" : ""}>
-                  <td>{job.workDate}</td>
-                  <td>{job.assignedStaffName ?? "募集中"}</td>
+                  <td data-column="勤務日">{job.workDate}</td>
+                  <td data-column="担当">{job.assignedStaffName || "担当未定"}</td>
                   <td><strong className="job-store-name">{job.storeName}</strong><small className="job-maker-name">{job.makerName}</small></td>
-                  <td>{isCancelledJob(job)?jobReadinessLabel(job):ownerPublicationStatus(job)||jobReadinessLabel(job)}</td>
-                  <td>{reportCompletionLabel(job)}</td>
-                  <td>{!isCancelledJob(job)&&ownerPublicationPending(job) ? <span className="mini-tag muted-tag">原本の公開確認待ち</span> : job.status==="assigned" ? <span className="mini-tag muted-tag">応募受付終了</span> : job.publishable&&job.status==="open"&&!job.cancelled ? <span className="mini-tag">募集中</span> : <span className="mini-tag muted-tag">非公開</span>}</td>
+                  <td data-column="状況">{isCancelledJob(job)?jobReadinessLabel(job):ownerPublicationStatus(job)||jobReadinessLabel(job)}</td>
+                  <td data-column="報告書"><span className="report-state" data-complete={job.submissionStatus?.report?.completed===true&&job.submissionStatus?.report?.deadlineReviewRequired!==true&&!isCancelledJob(job)&&job.status==="assigned"}>{reportCompletionLabel(job)}</span></td>
+                  <td data-column="募集">{!isCancelledJob(job)&&ownerPublicationPending(job) ? <span className="mini-tag muted-tag">原本の公開確認待ち</span> : job.status==="assigned" ? <span className="mini-tag muted-tag">応募受付終了</span> : job.publishable&&job.status==="open"&&!job.cancelled ? <span className="mini-tag">募集中</span> : <span className="mini-tag muted-tag">非公開</span>}</td>
                   <td><div className="job-row-actions">
                     <button className="ghost compact" onClick={()=>loadJobEdit(job)}>編集</button>
                     <button className="ghost compact" disabled={resubmissionBusy} onClick={()=>openReportReview(job)}>報告書を確認</button>
@@ -4517,7 +4521,7 @@ function downloadCsv(filename:string,content:string) {
             </tbody>
           </table>
         </div>
-        <Suspense fallback={null}><AdminJobPagingControls hasMoreJobs={hasMoreJobs} jobDirectoryBusy={jobDirectoryBusy} firebaseConfigured={firebaseConfigured} total={jobs.length} jobDirectoryMessage={jobDirectoryMessage?userMessage(jobDirectoryMessage,"続きを読み込めませんでした。もう一度お試しください。"):""} page={jobPageView.page} pageCount={jobPageView.pageCount} onMore={()=>void loadMoreAdminJobs()} onRefresh={()=>void refreshAdminJobs()} onPage={setJobPage}/></Suspense>
+        <Suspense fallback={null}><AdminJobPagingControls hasMoreJobs={hasMoreJobs} jobDirectoryBusy={jobDirectoryBusy} firebaseConfigured={firebaseConfigured} total={jobs.length} jobDirectoryMessage={jobDirectoryMessage?userMessage(jobDirectoryMessage,"続きを読み込めませんでした。もう一度お試しください。"):""} page={jobPageView.page} pageCount={jobPageView.pageCount} onMore={()=>void loadMoreAdminJobs()} onRefresh={()=>void refreshAdminJobs()} onPage={page=>{setJobPage(page);document.getElementById("job-search-results")?.focus();}}/></Suspense>
       </section></WorkspacePanel>
 
 
@@ -4596,14 +4600,14 @@ function downloadCsv(filename:string,content:string) {
         <div className="section-heading">
           <div>
             <h2 id="submission-materials-heading">提出先の案件</h2>
-            <p>案件を選び、下の「報告書」か「売場写真」を押してください。</p>
+            <p>案件を選んだら、下の「報告書」か「売場写真」を押してください。</p>
           </div>
           <div className="review-picker">
             {directoryNotice}
-            <label>① 日付・店舗・スタッフ名で探す
+            <label>日付・店舗・スタッフ名で探す
               <input type="search" value={reviewSearch} onChange={event=>setReviewSearch(event.target.value)} placeholder="例　12/15 花野" />
             </label>
-            <label>② 案件を選ぶ（{reviewMatches.length}件）
+            <label>確認する案件（{reviewMatches.length}件）
               <select aria-label="資料・再提出の対象案件" disabled={resubmissionBusy||netPrintBusy} value={selectedAdminJobId} onChange={event=>{if(selectAdminJob(event.target.value))setReviewSearch("");}}>
                 {!selectedAdminJobId&&<option value="" disabled>案件を選んでください</option>}
                 {selectedAdminJobId&&!reviewMatches.some(job=>job.id===selectedAdminJobId)&&<option value={selectedAdminJobId} disabled>選択中の案件は検索結果にありません</option>}
@@ -4612,7 +4616,7 @@ function downloadCsv(filename:string,content:string) {
             </label>
             {visibleReviewJob&&<div className="review-current" role="status"><strong>選択中</strong>　{visibleReviewJob.workDate}　{visibleReviewJob.storeName}　{visibleReviewJob.assignedStaffName||"担当未定"}　{visibleReviewJob.makerName}</div>}
             {reviewSearch&&<button type="button" className="ghost" onClick={()=>setReviewSearch("")}>絞り込みを解除</button>}
-            {reviewSearch&&<p role="status">検索だけでは下の内容は変わりません。案件を選ぶと切り替わります。</p>}
+            {reviewSearch&&<p role="status">{reviewMatches.length?"案件を選ぶと、下の履歴が切り替わります。":"該当する案件がありません。名前や日付を短くしてみてください。"}</p>}
           </div>
         </div>
         {selectedAdminJobId&&reviewMatches.some(job=>job.id===selectedAdminJobId)?<>
@@ -4631,24 +4635,28 @@ function downloadCsv(filename:string,content:string) {
         <h3>{resubmitType==="report"?"報告書":"売場写真"}の提出履歴</h3>
         <p>撮り直しをお願いするときは、対象のファイルを選びます。</p>
         <Suspense fallback={<p role="status">提出履歴の表示を準備中…</p>}><AdminSubmissionTimeline resubmitType={resubmitType} timelineReady={timelineReady} timelineBusy={timelineBusy} timelineStatus={timelineStatus} submissionTimeline={submissionTimeline} selectedSourceFile={selectedSourceFile} resubmissionBusy={resubmissionBusy} setSelectedSourceFile={setSelectedSourceFile} loadSubmissionTimeline={loadSubmissionTimeline}/></Suspense>
-        <h3>再提出理由</h3>
+        <h3 className="request-heading">再提出をお願いする理由</h3>
         <div className="resubmit-options">
 
           {["手ブレで文字が読めません","画像が暗い・反射しています","一部が切れています","レシート全体が写っていません","金額・日付が確認できません","その他"].map((reason) => (
             <label className="reason-check" key={reason}><input type="checkbox" disabled={resubmissionBusy} checked={resubmitReasons.includes(reason)} onChange={() => toggleReason(reason)} />{reason}</label>
           ))}
         </div>
-        <textarea disabled={resubmissionBusy} value={resubmitNote} onChange={(event) => setResubmitNote(event.target.value)} placeholder="必要なら補足を入力" />
+        <textarea aria-label="再提出についての補足" disabled={resubmissionBusy} value={resubmitNote} onChange={(event) => setResubmitNote(event.target.value)} placeholder="必要なら補足を入力" />
         {mailSubmissionHeld(jobs.find(job=>job.id===selectedAdminJobId))&&<p role="status">受信内容・勤務条件を確認中です。提出履歴は確認できますが、再提出依頼・確認完了は保留します。</p>}
         <button onClick={createResubmission} disabled={!timelineReady||timelineBusy||resubmissionBusy||resubmissionNeedsReview||mailSubmissionHeld(jobs.find(job=>job.id===selectedAdminJobId))}>{resubmissionBusy?"依頼中…":selectedSourceFile ? "この画像の再送を依頼する" : "案件全体へ再提出を依頼する"}</button>
-        <button className="ghost" disabled={resubmissionBusy} onClick={()=>void refreshResubmissionList()}>依頼一覧を再読込</button>
+        <div className="request-heading"><h3>再提出の依頼一覧</h3><button className="ghost" disabled={resubmissionBusy} onClick={()=>void refreshResubmissionList()}>一覧を更新</button></div>
+        <p>ほかの案件の依頼も表示されます。勤務日と店舗をご確認ください。</p>
         <div className="resubmit-list">
           {resubmissions.map((item) => (
             <div className="resubmit-row" key={item.id}>
-              <div><strong>{item.type === "report" ? "報告書" : "売場画像"}</strong><small>{item.reasons.join(" / ")} {item.note ?? ""}</small></div>
+              <div>
+                <strong>{item.type === "report" ? "報告書" : "売場写真"}</strong>
+                <span className="request-place">{requestJobs.get(item.jobId)||"案件を確認できません"}</span>
+                <small>{item.reasons.join(" / ")} {item.note ?? ""}</small></div>
               <span>{item.status === "open" ? "対応待ち" : item.status === "submitted" ? "確認待ち" : "完了"}</span>
               <div className="row-actions">
-                {item.status === "submitted" && <button className="ghost compact" onClick={() => openComparison(item.id)}>旧・新を比較</button>}
+                {item.status === "submitted" && <button className="ghost compact" onClick={() => openComparison(item.id)}>差し替え前と後を見る</button>}
                 {item.status === "submitted" && <button className="ghost compact" disabled={operationKeys.includes("resubmission:"+item.id)||mailSubmissionHeld(jobs.find(job=>job.id===item.jobId))} onClick={() => completeResubmission(item.id)}>確認完了</button>}
               </div>
             </div>

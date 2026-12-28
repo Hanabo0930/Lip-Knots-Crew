@@ -14,7 +14,7 @@ const require=createRequire(import.meta.url);
 const here=path.dirname(fileURLToPath(import.meta.url));
 const read=p=>fs.readFileSync(p,'utf8').replaceAll('\r\n','\n');
 const text=read(path.join(here,'practice-batch.json'));
-assert.equal(createHash('sha256').update(text).digest('hex'),'279fc89ae1be528b61b6a553243b861f4c18e6b8cdaf29d8e2b8c53382c95f06');
+assert.equal(createHash('sha256').update(text).digest('hex'),'9d5a03fd86285872b7fd14129a4ad84596bbd3d50a143df9a55734f4b31beb75');
 const meta=JSON.parse(text);
 export function targets(e){
  const g=Number(e.LKC_BATCH);

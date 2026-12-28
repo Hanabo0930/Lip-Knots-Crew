@@ -1,6 +1,7 @@
 // 承認済みの新練習に限り、未作成の処理を1組ずつ作成する。
 // 権限操作、公開設定、外部連絡、更新、削除、結果不明時の再送は行わない。
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -42,9 +43,9 @@ export function gate(e,proof,t){
     assert(run.run_number===11+g&&proof.commit.sha===head);
     // 確認済みの修正版に手順の変更を1回だけ重ね、正式版への取り込みで内容が変わらないことを確認。
     const source=proof.source;
-    assert(proof.commit.parents.length===2&&proof.commit.parents[0].sha==='0aa3e24f421eb0893793eadf39b76b448e2545f6');
+    assert(proof.commit.parents.length===2&&proof.commit.parents[0].sha==='f362efd881f4bff25e2cb284949abb8ef2499cce');
     assert(/^[a-f0-9]{40}$/.test(r.sourceHead)&&r.sourceHead===proof.commit.parents[1].sha&&source.sha===r.sourceHead);
-    assert(source.parents.length===1&&source.parents[0].sha==='aa9ea235ecfa4881ca30b6b60639057db09cf86d');
+    assert(source.parents.length===1&&source.parents[0].sha==='f362efd881f4bff25e2cb284949abb8ef2499cce');
     assert(/^[a-f0-9]{40}$/.test(r.sourceTree)&&proof.commit.tree.sha===r.sourceTree&&source.tree.sha===r.sourceTree);
     assert(r.cumulativeFromSetup===true&&r.fullBuildPrice===true);
     assert(r.microJPY.freeSeconds===0);
@@ -90,6 +91,47 @@ function github(e){
   const source=api('git/commits/'+receipt.sourceHead);
   return {commit,source,run:api(route),approval:api(route+'/approvals'),reviewEnd:Date.parse(reviewed[0].completed_at),
     head:api('git/ref/heads/main').object.sha,ci:ci.sort((a,b)=>b.id-a.id)[0],receipt};
+}
+
+const firstName='syncStaffDirectoryReadOnly';
+const privateKeys=['LKC_GAS_SYNC_OWNER_UID','EXECUTIVE_APPROVER_EMAILS','LKC_NG_JOURNAL_DOCUMENT',
+  'LKC_PRACTICE_RELEASE','LKC_PRACTICE_RUN_ID','LKC_PRACTICE_FIRST_IMPORT'];
+const digest=text=>createHash('sha256').update(text,'utf8').digest('hex');
+
+// 初回の管理者と練習先は承認済みの非公開設定からだけ取得する。
+// 承認記録には照合値のみを入れる。名簿やメールアドレスを手順やログに載せない。
+function initialSettings(e,proof,g,deadline,at){
+  const raw=e.FIRST_IMPORT_INPUT;
+  const r=proof.receipt;
+  if(g!==1){assert(!raw&&r.firstSetupHash===undefined);return null}
+  assert(r.initialRelease===true&&proof.run.run_number===12&&proof.run.run_attempt===1);
+  assert(typeof raw==='string'&&raw.length>0&&raw.length<=2048&&digest(raw)===r.firstSetupHash);
+  const b=JSON.parse(raw);
+  const keys=['project','number','release','workflow','owner','email','journal','configHash','rosterHash'];
+  assert(b&&typeof b==='object'&&!Array.isArray(b)&&Object.keys(b).length===keys.length);
+  assert(keys.every(k=>Object.hasOwn(b,k)&&typeof b[k]==='string'&&b[k].trim()===b[k]));
+  assert(b.project===project&&b.number===number&&b.release===e.GITHUB_SHA&&b.workflow===e.GITHUB_RUN_ID);
+  assert(/^[1-9][0-9]{1,19}$/.test(b.workflow)&&/^[a-f0-9]{40}$/.test(b.release));
+  assert(/^[a-zA-Z0-9_-]{1,128}$/.test(b.owner));
+  assert(/^[a-z0-9._+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(b.email)&&b.email.length<=254);
+  assert(/^crewPracticePrivate\/[A-Za-z0-9_-]{1,80}$/.test(b.journal));
+  assert([b.configHash,b.rosterHash].every(v=>/^[a-f0-9]{64}$/.test(v))&&b.configHash!==b.rosterHash);
+  assert(positive(at)&&at>=r.costAt&&at<deadline&&deadline-at<=55*minute);
+  const grant={action:firstName,project,number,company:project,owner:b.owner,count:5,runId:'practice-first-five-v1',
+    journalHash:digest(JSON.stringify(b.journal)),configHash:b.configHash,rosterHash:b.rosterHash,
+    release:b.release,workflow:b.workflow,approvedAt:at,expiresAt:deadline};
+  return {LKC_GAS_SYNC_OWNER_UID:b.owner,EXECUTIVE_APPROVER_EMAILS:b.email,LKC_NG_JOURNAL_DOCUMENT:b.journal,
+    LKC_PRACTICE_RELEASE:b.release,LKC_PRACTICE_RUN_ID:b.workflow,LKC_PRACTICE_FIRST_IMPORT:JSON.stringify(grant)};
+}
+
+function verifyInitialSettings(name,actual,expected){
+  const vars=actual.serviceConfig.environmentVariables;
+  const secretKeys=(actual.serviceConfig.secretEnvironmentVariables??[]).map(v=>v.key);
+  for(const k of privateKeys){
+    assert(!secretKeys.includes(k));
+    if(name===firstName)assert(expected&&Object.hasOwn(vars,k)&&vars[k]===expected[k]);
+    else assert(!Object.hasOwn(vars,k));
+  }
 }
 
 function definition(name,version,storageSource,sha){
@@ -139,8 +181,19 @@ function active(actual,name,sha){
 }
 
 export async function createGroup(e,io,zip){
-  const check=()=>gate(e,io.proof(),io.time());
-  const {g,deadline,mailVersion}=check();
+  const checked=()=>{
+    const proof=io.proof(),at=io.time();
+    const verified=gate(e,proof,at);
+    const settings=initialSettings(e,proof,verified.g,verified.deadline,at);
+    return {verified,settings,firstSetupHash:proof.receipt.firstSetupHash};
+  };
+  const {verified,settings,firstSetupHash}=checked();
+  const {g,deadline,mailVersion}=verified;
+  const check=()=>{
+    const next=checked();
+    assert(next.firstSetupHash===firstSetupHash);
+    return next.verified;
+  };
   const names=meta.groups[g-1];
   const previous=meta.groups.slice(0,g-1).flat();
   const current=await io.api(parent+'/functions?pageSize=100');
@@ -149,7 +202,11 @@ export async function createGroup(e,io,zip){
   const boot=list.find(f=>f.name===base+'bootstrapSession');
   assert(boot?.state==='ACTIVE'&&boot.serviceConfig.revision===e.FINISH_REVISION);
   assert.deepEqual(list.map(f=>f.name).sort(),[boot.name,...previous.map(n=>base+n)].sort());
-  for(const n of previous)active(list.find(f=>f.name===base+n),n,e.GITHUB_SHA);
+  for(const n of previous){
+    const item=list.find(f=>f.name===base+n);
+    active(item,n,e.GITHUB_SHA);
+    if(n!==firstName)verifyInitialSettings(n,item,null);
+  }
   const room=()=>assert(io.time()+5*minute<=deadline,'WINDOW');
   room();
   const {storageSource:s,uploadUrl}=await io.api(parent+'/functions:generateUploadUrl',{environment:'GEN_2'});
@@ -164,6 +221,10 @@ export async function createGroup(e,io,zip){
     room();
     io.note('START',name);
     const body=definition(name,mailVersion,{bucket:s.bucket,object:s.object},e.GITHUB_SHA);
+    if(name===firstName){
+      assert(g===1&&settings);
+      Object.assign(body.serviceConfig.environmentVariables,settings);
+    }
     if(name==='requestStaffLoginLink')body.serviceConfig.environmentVariables.LKC_LOGIN_UNTIL=String(deadline);
     let op=await io.api(parent+'/functions?functionId='+name,body);
     const prefix=parent+'/operations/';
@@ -178,6 +239,7 @@ export async function createGroup(e,io,zip){
     assert(!op.error&&op.response?.name===body.name);
     const result=await io.api(body.name);
     active(result,name,e.GITHUB_SHA);
+    verifyInitialSettings(name,result,settings);
     if(name==='requestStaffLoginLink'){
       assert.equal(result.serviceConfig.environmentVariables.LKC_LOGIN_UNTIL,String(deadline));
       assert.deepEqual(result.serviceConfig.secretEnvironmentVariables,body.serviceConfig.secretEnvironmentVariables);
@@ -191,7 +253,9 @@ async function run(e,mode){
   assert(['check','create'].includes(mode)&&e.GITHUB_WORKSPACE===process.cwd());
   assert.equal(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),e.GITHUB_SHA);
   const proof=()=>github(e);
-  const {g}=gate(e,proof(),now());
+  const observed=proof(),at=now();
+  const {g,deadline}=gate(e,observed,at);
+  initialSettings(e,observed,g,deadline,at);
   const temp=fs.realpathSync(e.RUNNER_TEMP);
   const data=JSON.parse(fs.readFileSync(path.join(temp,'crew-material.json'),'utf8'));
   const dir=data.directory;
@@ -226,6 +290,8 @@ async function run(e,mode){
   await createGroup(e,io,fs.readFileSync(archive));
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  try{await run(process.env,process.argv[2]);console.log('PRACTICE_STEP_OK')}
+  const input=process.env.FIRST_IMPORT_INPUT;
+  delete process.env.FIRST_IMPORT_INPUT;
+  try{await run({...process.env,FIRST_IMPORT_INPUT:input},process.argv[2]);console.log('PRACTICE_STEP_OK')}
   catch{console.error('PRACTICE_STOP_CHECK_STATE_BEFORE_RETRY');process.exitCode=1}
 }

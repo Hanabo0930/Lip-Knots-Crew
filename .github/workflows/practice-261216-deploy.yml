@@ -232,6 +232,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RECEIPT: ${{ vars.LKC_PRACTICE_RELEASE_RECEIPT }}
+          FIRST_IMPORT_INPUT: ${{ inputs.operation == 'batch-1' && github.run_number == '12' && github.run_attempt == '1' && secrets.LKC_PRACTICE_FIRST_BINDING || '' }}
         run: node scripts/automation/practice-261216/release.mjs check
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
         with:
@@ -242,4 +243,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RECEIPT: ${{ vars.LKC_PRACTICE_RELEASE_RECEIPT }}
+          FIRST_IMPORT_INPUT: ${{ inputs.operation == 'batch-1' && github.run_number == '12' && github.run_attempt == '1' && secrets.LKC_PRACTICE_FIRST_BINDING || '' }}
         run: node scripts/automation/practice-261216/release.mjs create

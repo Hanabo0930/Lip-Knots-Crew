@@ -1,5 +1,6 @@
 // 架空の応答のみ。Google、GitHub、名簿、シフトへの通信なし。
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {createGroup,gate} from './release.mjs';
 import fs from 'node:fs';
 const {groups,project:p,number,region}=JSON.parse(fs.readFileSync(new URL('./practice-batch.json',import.meta.url),'utf8'));
@@ -33,8 +34,8 @@ for(const n of [1,2,3]){
  for(const change of [{approval:[]},{approval:[{...approved,state:'rejected'}]},{head:'b'.repeat(40)},
      {run:{...proof.run,run_attempt:2}},{ci:{...proof.ci,conclusion:'failure'}}])assert.throws(()=>check({},change));
  // 先に処理した組の見込み額を繰り越し、合計の境界と許可の再利用を検査。
- const source={sha:'c'.repeat(40),tree:{sha:'e'.repeat(40)},parents:[{sha:'aa9ea235ecfa4881ca30b6b60639057db09cf86d'}]};
- const commit={sha,parents:[{sha:'0aa3e24f421eb0893793eadf39b76b448e2545f6'},{sha:source.sha}],tree:source.tree};
+ const source={sha:'c'.repeat(40),tree:{sha:'e'.repeat(40)},parents:[{sha:'f362efd881f4bff25e2cb284949abb8ef2499cce'}]};
+ const commit={sha,parents:[{sha:'f362efd881f4bff25e2cb284949abb8ef2499cce'},{sha:source.sha}],tree:source.tree};
  const run={...proof.run,run_number:11+n};
  const remaining=groups.slice(n-1).flat().length;
  const costs={spent:(23-remaining)*1188000,unreported:2992000,recovery:5500000,
@@ -56,6 +57,30 @@ for(const n of [1,2,3]){
  if(n>1)assert.throws(()=>once({spent:costs.spent-1}));
  for(const field of ['unreported','recovery','remaining'])assert.throws(()=>once({[field]:costs[field]-1}));
  const firstRelease={...proof,commit,source,run,receipt:{...receipt,...initial,microJPY:costs}};
+ const setup={project:p,number,release:sha,workflow:e.GITHUB_RUN_ID,owner:'fictional-operator',
+   email:'operator@example.invalid',journal:'crewPracticePrivate/example',configHash:'1'.repeat(64),rosterHash:'2'.repeat(64)};
+ function firstInput(data){
+   const text=JSON.stringify(data);
+   e.FIRST_IMPORT_INPUT=text;
+   firstRelease.receipt.firstSetupHash=createHash('sha256').update(text).digest('hex');
+ }
+ if(n===1){
+   const nowhere={proof:()=>firstRelease,time:()=>t,api:async()=>{throw Error('UNEXPECTED_EXTERNAL_LOOKUP')}};
+   const blocked=async()=>{await assert.rejects(createGroup(e,nowhere,Buffer.from('test')),x=>x.code==='ERR_ASSERTION')};
+   await blocked();
+   for(const delta of [{project:'other'},{number:'0'},{release:'c'.repeat(40)},{workflow:'100'},
+      {owner:''},{owner:['other']},{email:'a@example.invalid,b@example.invalid'},{journal:'staffProfiles/user'},
+      {journal:'crewPracticePrivate/../other'},{configHash:'bad'},{rosterHash:setup.configHash},{unexpected:'1'}]){
+     firstInput({...setup,...delta});await blocked();
+   }
+   firstInput(setup);
+   firstRelease.receipt.firstSetupHash='0'.repeat(64);await blocked();
+   firstInput(setup);
+ }else{
+   e.FIRST_IMPORT_INPUT=JSON.stringify(setup);
+   await assert.rejects(createGroup(e,{proof:()=>firstRelease,time:()=>t},Buffer.from('test')),x=>x.code==='ERR_ASSERTION');
+   delete e.FIRST_IMPORT_INPUT;
+ }
  const planned=groups[n-1];
  async function simulate(fault){
    const writes=[],done=[],rows=structuredClone(existing);
@@ -78,6 +103,22 @@ for(const n of [1,2,3]){
          for(const k of ['NOTIFICATION_DELIVERY','SHEET_WRITE','SUBMISSION_TRANSFER'])
            assert.equal(body.serviceConfig.environmentVariables['LKC_'+k+'_MODE'],'paused');
          assert.equal(Boolean(body.eventTrigger),['processSafeSheetWrite','finalizeStagedUpload'].includes(name));
+         const env=body.serviceConfig.environmentVariables;
+         const keys=['LKC_GAS_SYNC_OWNER_UID','EXECUTIVE_APPROVER_EMAILS','LKC_NG_JOURNAL_DOCUMENT',
+           'LKC_PRACTICE_RELEASE','LKC_PRACTICE_RUN_ID','LKC_PRACTICE_FIRST_IMPORT'];
+         if(name==='syncStaffDirectoryReadOnly'){
+           assert.equal(n,1);
+           assert.equal(env.LKC_GAS_SYNC_OWNER_UID,setup.owner);
+           assert.equal(env.EXECUTIVE_APPROVER_EMAILS,setup.email);
+           assert.equal(env.LKC_NG_JOURNAL_DOCUMENT,setup.journal);
+           assert.equal(env.LKC_PRACTICE_RELEASE,sha);
+           assert.equal(env.LKC_PRACTICE_RUN_ID,e.GITHUB_RUN_ID);
+           assert.deepEqual(JSON.parse(env.LKC_PRACTICE_FIRST_IMPORT),{
+             action:name,project:p,number,company:p,owner:setup.owner,count:5,runId:'practice-first-five-v1',
+             journalHash:createHash('sha256').update(JSON.stringify(setup.journal)).digest('hex'),
+             rosterHash:setup.rosterHash,configHash:setup.configHash,release:sha,workflow:e.GITHUB_RUN_ID,
+             approvedAt:t,expiresAt:proof.reviewEnd+55*60000});
+         }else assert(keys.every(k=>!Object.hasOwn(env,k)));
          writes.push(name);
          if(fault==='lost')throw Error('UNKNOWN');
          op={name:parent+'/operations/test'};
@@ -87,11 +128,15 @@ for(const n of [1,2,3]){
        if(route===op.name)return {...op,done:true,error:fault==='failed'?{}:null,response:rows.at(-1)};
        assert.equal(route,rows.at(-1).name);
        done.push(route);
-       return rows.at(-1);
+       const viewed=structuredClone(rows.at(-1));
+       if(fault==='leak')viewed.serviceConfig.environmentVariables.LKC_GAS_SYNC_OWNER_UID='bad';
+       if(fault==='changed'&&viewed.name===base+'syncStaffDirectoryReadOnly')
+         viewed.serviceConfig.environmentVariables.LKC_PRACTICE_FIRST_IMPORT='{}';
+       return viewed;
      }};
    if(fault){
      await assert.rejects(createGroup(e,io,Buffer.from('test')));
-     assert.equal(writes.length,['lost','failed','state'].includes(fault)?1:0);
+     assert.equal(writes.length,fault==='changed'?2:['lost','failed','state','leak'].includes(fault)?1:0);
      assert.equal(uploads,['foreign','exists'].includes(fault)?0:1);
    }else{
      await createGroup(e,io,Buffer.from('test'));
@@ -101,7 +146,9 @@ for(const n of [1,2,3]){
    }
  }
  for(const f of ['exists','foreign','expired','lost','failed','state'])await simulate(f);
+ await simulate('leak');
+ if(n===1)await simulate('changed');
  await simulate();
 }
 assert.equal(new Set(existing.map(x=>x.name)).size,24);
-console.log('PRACTICE_SIMULATION_OK groups=3 functions=23 revision_checks=15');
+console.log('PRACTICE_SIMULATION_OK groups=3 functions=23 revision_checks=15 first_setup_rejections=20');

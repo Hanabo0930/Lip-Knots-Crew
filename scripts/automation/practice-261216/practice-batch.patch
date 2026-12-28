@@ -1,8 +1,14 @@
 diff --git a/functions/src/case-list-firebase-owner.ts b/functions/src/case-list-firebase-owner.ts
-index 0130201..6d8bc81 100644
+index 0130201..054784a 100644
 --- a/functions/src/case-list-firebase-owner.ts
 +++ b/functions/src/case-list-firebase-owner.ts
-@@ -12,7 +12,7 @@ export type FirebaseOwnerPorts = {
+@@ -1,3 +1,5 @@
++import { google } from "googleapis";
++import { MFA_LOOKUP_FIELDS, readFirebaseMfaState } from "./case-list-mfa-observation";
+ import { HttpsError } from "firebase-functions/v2/https";
+
+ type Data = Record<string, any>;
+@@ -12,7 +14,7 @@ export type FirebaseOwnerPorts = {
    verifyFirebaseIdentity(token: string, checkRevoked: true): Promise<Data>;
    readFirebaseUserByGoogleSubject(subject: string): Promise<Data>;
  };
@@ -11,6 +17,42 @@ index 0130201..6d8bc81 100644
  const email = (value: unknown) => typeof value === "string" ? value.trim().toLowerCase() : "";
  const seconds = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
  const object = (value: unknown): value is Data => !!value && typeof value === "object" && !Array.isArray(value);
+@@ -30,10 +32,32 @@ export function firebaseOwnerPolicy(env: NodeJS.ProcessEnv = process.env): Fireb
+ export function createFirebaseOwnerPorts(): FirebaseOwnerPorts {
+   need(!process.env.FIREBASE_AUTH_EMULATOR_HOST, "FIREBASE_OWNER_EMULATOR_UNSUPPORTED");
+   const { auth } = require("./firebase") as typeof import("./firebase");
+-  const { createGasIdentityRuntimePorts } = require("./case-list-gas-handoff") as typeof import("./case-list-gas-handoff");
+-  const identity = createGasIdentityRuntimePorts();
++  const makeMfaReader = () => new google.auth.GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] });
++  let mfaReader: ReturnType<typeof makeMfaReader> | undefined;
+   return { now: () => Date.now(), verifyFirebaseIdentity: (token, checkRevoked) => auth.verifyIdToken(token, checkRevoked),
+-    readFirebaseUserByGoogleSubject: async subject => await identity.readFirebaseUserByGoogleSubject(subject) as Data };
++    readFirebaseUserByGoogleSubject: async subject => {
++      const observedAt = Date.now();
++      const user = await auth.getUserByProviderUid("google.com", subject);
++      const mfaState = await readFirebaseMfaState(user, subject, async () => {
++        mfaReader ??= makeMfaReader();
++        return mfaReader.request({
++          url: "https://identitytoolkit.googleapis.com/v1/projects/lip-knots-crew-practice-261216/accounts:lookup",
++          method: "POST", data: { localId: [user.uid] }, params: { fields: MFA_LOOKUP_FIELDS },
++          timeout: 5000, retry: false,
++        });
++      });
++      return {
++        uid: user.uid, email: user.email, emailVerified: user.emailVerified, disabled: user.disabled,
++        providerData: user.providerData.map(({ providerId, uid }) => ({ providerId, uid })),
++        customClaims: user.customClaims,
++        tenantId: user.tenantId ?? null,
++        // NONE is based on matched official MFA observation, never SDK omission alone.
++        mfaState,
++        validSinceMs: user.tokensValidAfterTime ? Date.parse(user.tokensValidAfterTime) : NaN,
++        observedAt,
++      };
++    },
++  };
+ }
+ /** Only the existing callable supplies Session. Neither request.data nor Google
+  * claims can manufacture it. Firebase and GAS Google tokens remain distinct.
 diff --git a/functions/src/case-list-gas-handoff.ts b/functions/src/case-list-gas-handoff.ts
 index ecd406c..49d66c8 100644
 --- a/functions/src/case-list-gas-handoff.ts
@@ -582,7 +624,7 @@ index f46312e..612bebf 100644
      }));
    });
 diff --git a/scripts/automation/check-function-auth-guards.mjs b/scripts/automation/check-function-auth-guards.mjs
-index 07ff561..f2ef3e9 100644
+index 07ff561..b7c1c36 100644
 --- a/scripts/automation/check-function-auth-guards.mjs
 +++ b/scripts/automation/check-function-auth-guards.mjs
 @@ -1,3 +1,4 @@
@@ -598,7 +640,92 @@ index 07ff561..f2ef3e9 100644
    "retrySafeSheetWrites",
    "caseListGasSync",
    "receiveCaseMailMessage",
-@@ -2273,7 +2275,154 @@ function checkCaseMailReceiver(name) {
+@@ -792,6 +794,72 @@ function checkCaseListExternalSelection(block, whole) {
+   ].every(part => external.includes(part));
+ }
+
++// 初回の新練習用の組立物だけで使用する。通常取込・別の会社への分岐は許可しない。
++function checkPracticeFirstStaff(block) {
++  const pins = {
++  "staff-import.ts": "43450c484fc4a91f287f59b9ab2f65c2434d7862028cb93c10340305c4b492a7",
++  "practice-first-staff.ts": "3e8ba6d22f88529b4737da2ae489b63f714f0459c7570b805230116bab2e6c4a",
++  "case-list-firebase-owner.ts": "6088fac0ffd880257ce806ed18738cbf06fbb3198f9373cae15d375915416abe",
++  "staff-ng-runtime-binding.ts": "f685188d6e15c612b2225fbb7e460681b656096257fa2c299d0c47b11d809335",
++  "case-list-mfa-observation.ts": "d1ff636f610433cabd714b7d40d08f860998edf2ff0daf80f76bafc8516796d5",
++  "case-list-owner-authorization.cjs": "12fb983a777d124ab26e938fd65ffca65ddf7b9c701020d36c9960c29864e007",
++  "case-list-source-core.ts": "f57879a56d30d5e36c85c76a3c370e1c06a442d115dab2a423e6cad96874ce69",
++  "private-ng/capacity.cjs": "5d308c2bd5522153b5e2d9cbb575baad1cdbc64c183b4acfdcaf37d107726fcc",
++  "staff-ng-maintenance.ts": "7ad4752bd58b06cef49d43ef9822d6df50bccd49dafd9fc243a093f05908ba1b",
++  "staff-parser.ts": "62e9da5e200acdffd24cf6980adadf7308dbd8a85df9f0f34237850fa31d62b7",
++  "staff-identity.ts": "b23d24d8a0d3db9137bdb2cf00050361b155f171c9bcc4351511f588eb834b79",
++  "staff-ng.ts": "346752e401e37069b3c48cd8c42da6d599fb0558c369986e24aa8aad5d91f835",
++  "sheet-reader.ts": "9362b67e922d89661a26999c4cb44c5394a199635627b69e0de5057a9202dce0",
++  "utils.ts": "c67183bf9d7d274e24a2261a6686824f3a57de7b0efa540d7d67d504190bd9f2",
++  "system-safety.ts": "98479ec762681fece704143f359d02dc0d7899a35f35dcde828ce2b89564c0ad",
++  "firebase.ts": "f29ee2d170e9af1bd10bdc51c1240b10e8d1371846323557a16e48d289342374",
++  "group-1.ts": "8c26c06eeb8c1d79ba36c4c7b3a2479319f68990b1c16e7d850b293b9803890d"
++};
++  const read = key => sourceFile("functions/src/"+key).replaceAll("\r\n","\n");
++  const ordered = (source,...checks) => {
++    let offset=0;
++    for(const check of checks) {
++      const start=source.indexOf(check,offset);
++      if(start<0)return false;
++      offset=start+check.length;
++    }
++    return true;
++  };
++  if(read("index.ts")!==read("group-1.ts"))return false;
++  if(!ordered(block,"constsession=requireAdmin(request);","constcompanyId=companyFromClaims(session.token);",
++    "constinput=RequestSchema.parse(request.data??{});",'companyId!=="lip-knots-crew-practice-261216"',
++    "input.sheetNames!==undefined","!request.data",'typeofrequest.data!=="object"',"Array.isArray(request.data)",
++    "Object.keys(request.data).length!==0",'throwError("FIRST_IMPORT_SCOPE");',
++    "returnawaitfirstPracticeStaff(request,session,value=>ConfigSchema.parse(value));"))return false;
++  if(/executeStaffImport\(|\.set\(|\.create\(|\.update\(|\.delete\(/.test(block))return false;
++  const helper=reviewedCompact(read("practice-first-staff.ts"));
++  if(!ordered(helper,'project="lip-knots-crew-practice-261216",number="2970298734"',
++    'action="syncStaffDirectoryReadOnly"', 'env.EXPECTED_FIREBASE_PROJECT_ID===project','env.GCLOUD_PROJECT===project',
++    'env.DEFAULT_COMPANY_ID===project','env.FUNCTION_TARGET===action','db.projectId===project',
++    'scope.companyId===project','session.uid===scope.ownerUid','journalRef.path===env.LKC_NG_JOURNAL_DOCUMENT',
++    'assertExecutive(session.token,env.EXECUTIVE_APPROVER_EMAILS??"")','grant.count===5','grant.journalHash===hash(journalRef.path)',
++    'g.approvedAt<=now&&now<g.expiresAt','g.expiresAt-g.approvedAt<=55*60*1000','===grant.configHash',
++    'rows.length===5','row.manualInactive===false','profiles.length===5','staffNgRevision(p,project,p.staffId)',
++    'need(emptyMap(request.data)','awaitcreateStaffNgDependencies()','target(deps,session)','deps.withOwner(request,session',
++    'owner.uid===grant.owner','owner.companyId===project','now<owner.identityExpiresAt','journal.exists',
++    'j?.schema==="LKC_NG_JOURNAL_V1"','emptyMap(j.records)&&emptyMap(j.locks)','assertJournalCapacity(j)',
++    'connections(settings,config,grant)','for(constcollectionofempty)','items.empty===true&&items.size===0',
++    'awaitassertProductionOperational(project)','db.runTransaction(guard,{readOnly:true})',
++    'first.digest===grant.rosterHash','awaitrecheck();','digest===first.digest',
++    'db.runTransaction(async(tx:FirebaseFirestore.Transaction)=>{','awaitguard(tx)','pre.stamp===stamp',
++    'awaitassertProductionOperational(project)','awaitrecheck();','check();','assertCapacity(value);tx.create(db.doc(path),value);',
++    'create("staffNgMaintenance/"+project','create("staffProfiles/"+staffId','create("emailIndex/"+emailHash(profile.primaryEmail)',
++    'create("staffImportRuns/"+runId','check();','{maxAttempts:1}'))return false;
++  if(/executeStaffImport\(|\.set\(|\.update\(|\.delete\(|\.batch\(/.test(helper))return false;
++  const identity=reviewedCompact(read("case-list-firebase-owner.ts"));
++  if(identity.includes('require("./case-list-gas-handoff")')||!ordered(identity,
++    'auth.verifyIdToken(token,checkRevoked)','auth.getUserByProviderUid("google.com",subject)',
++    'readFirebaseMfaState(user,subject','projects/lip-knots-crew-practice-261216/accounts:lookup',
++    'ports.verifyFirebaseIdentity(authorization.slice(7),true)','firebase.sign_in_provider==="google.com"',
++    'user.mfaState==="NONE"','constowner=awaitcurrent();','awaitoperation(owner,beforeCommit);','awaitbeforeCommit();'))return false;
++  return Object.entries(pins).every(([name,pin])=>createHash("sha256").update(read(name)).digest("hex")===pin);
++}
++
+ function checkImportIssues(name) {
+   const staff = ["previewStaffImport", "syncStaffDirectoryReadOnly"].includes(name);
+   const shift = ["previewShiftImport", "syncShiftSheetsReadOnly"].includes(name);
+@@ -813,7 +881,10 @@ function checkImportIssues(name) {
+   if (staff || shift) {
+     const mode = name.startsWith("preview") ? "preview" : "commit";
+     const execute = staff ? "executeStaffImport" : "executeShiftImport";
+-    if (!has(["RequestSchema.parse(request.data??{})", execute+'(companyId,"'+mode+'",input.sheetNames)'])
++    const first = name === "syncStaffDirectoryReadOnly";
++    if (first && !checkPracticeFirstStaff(block)) return false;
++    const requiredCall = first ? "returnawaitfirstPracticeStaff(request,session,value=>ConfigSchema.parse(value));" : execute+'(companyId,"'+mode+'",input.sheetNames)';
++    if (!has(["RequestSchema.parse(request.data??{})", requiredCall])
+       || !source.includes('from "./system-safety";')
+       || !whole.includes('if(mode==="commit")awaitassertProductionOperational(companyId);constconfig=awaitloadConfig(companyId);')
+       || !whole.includes(staff ? "stored.companyId!==undefined&&stored.companyId!==companyId" : "saved?.companyId!==undefined&&saved.companyId!==companyId")
+@@ -2273,7 +2344,154 @@ function checkCaseMailReceiver(name) {
    ]);
  }
  
@@ -753,7 +880,7 @@ index 07ff561..f2ef3e9 100644
    caseListGasSync: () => { try { assertSyncSource(sourceFile); return true; } catch { return false; } },
    receiveCaseMailMessage: () => checkCaseMailReceiver("receiveCaseMailMessage"),
    receiveCaseMailMessages: () => checkCaseMailReceiver("receiveCaseMailMessages"),
-@@ -2336,7 +2485,7 @@ const checkers = {
+@@ -2336,7 +2554,7 @@ const checkers = {
    updateNetPrintNumbers: () => checkAdminCore("updateNetPrintNumbers"),
    adminSetJobCancellation: () => checkAdminCore("adminSetJobCancellation"),
    adminRestoreCancelledJob: () => checkAdminCore("adminRestoreCancelledJob"),
@@ -762,7 +889,7 @@ index 07ff561..f2ef3e9 100644
    getMyTasks: () => checkStaffJourney("getMyTasks"),
    listMyMailApplications: () => checkStaffJourney("listMyMailApplications"),
    setSalesFloorClientSubmitted: () => checkStaffJourney("setSalesFloorClientSubmitted"),
-@@ -2391,7 +2540,7 @@ const appCheckEnforced = /enforceAppCheck\s*:\s*true/.test(loadedSource);
+@@ -2391,7 +2609,7 @@ const appCheckEnforced = /enforceAppCheck\s*:\s*true/.test(loadedSource);
  console.log(`SOURCE_REF=${ref}`);
  console.log(`SOURCE_GUARD_FUNCTIONS=${requestedFunctions.join(",")}`);
  for (const { name, passed } of results) {
@@ -949,3 +1076,222 @@ index b45eabf..7317142 100644
 -  delegatedAuth.setCredentials({ access_token: token.access_token });
 -  return delegatedAuth;
  }
+diff --git a/functions/src/staff-import.ts b/functions/src/staff-import.ts
+index f481fa7..c3eae2f 100644
+--- a/functions/src/staff-import.ts
++++ b/functions/src/staff-import.ts
+@@ -1,3 +1,4 @@
++import {firstPracticeStaff} from "./practice-first-staff";
+ import { assertProductionOperational } from "./system-safety";
+ import {ensureImportCapacity,readImportAdmission,registerImport,readImportWriteFence,recordImportMutation,finishImport,beforeSessionRevocation,recordSessionRevocation} from "./staff-ng-maintenance";
+ import { FieldValue, Timestamp } from "firebase-admin/firestore";
+@@ -104,8 +105,16 @@ export const syncStaffDirectoryReadOnly = onCall(
+   async (request) => {
+     const session = requireAdmin(request);
+     const companyId = companyFromClaims(session.token);
+-    const input = RequestSchema.parse(request.data ?? {});
+-    return executeStaffImport(companyId, "commit", input.sheetNames);
++    try {
++      const input = RequestSchema.parse(request.data ?? {});
++      if (companyId !== "lip-knots-crew-practice-261216" || input.sheetNames !== undefined ||
++          !request.data || typeof request.data !== "object" || Array.isArray(request.data) ||
++          Object.keys(request.data).length !== 0) throw Error("FIRST_IMPORT_SCOPE");
++      return await firstPracticeStaff(request, session, value => ConfigSchema.parse(value));
++    } catch {
++      throw new HttpsError("failed-precondition",
++        "初回登録の結果を確認できません。再実行せず、名簿と反映履歴を確認してください。");
++    }
+   }
+ );
+
+diff --git a/functions/src/practice-first-staff.ts b/functions/src/practice-first-staff.ts
+new file mode 100644
+index 0000000..b278298
+--- /dev/null
++++ b/functions/src/practice-first-staff.ts
+@@ -0,0 +1,185 @@
++// 新練習の初回手動同期だけ。対象や承認を入力欄から受け取らない。
++import {Timestamp} from "firebase-admin/firestore";
++import {createStaffNgDependencies} from "./staff-ng-runtime-binding";
++import {assertExecutive} from "./case-list-source-core";
++import {assertProductionOperational} from "./system-safety";
++import {emailHash} from "./utils";
++import {staffNgRevision} from "./staff-ng";
++import {columnLetterToIndex,mergeStaffRows,parseStaffSheet} from "./staff-parser";
++import {listSpreadsheetSheets,selectNamedSheets,readNamedSheet} from "./sheet-reader";
++import type {StaffImportConfig, ParsedStaffRow, StaffSheetSummary} from "./staff-import-types";
++
++type Data = Record<string,any>;
++const {hash}=require("../src/case-list-owner-authorization.cjs");
++const {assertCapacity,assertJournalCapacity}=require("../src/private-ng/capacity.cjs");
++const project="lip-knots-crew-practice-261216", number="2970298734", runId="practice-first-five-v1";
++const action="syncStaffDirectoryReadOnly";
++const empty=["staffProfiles","emailIndex","authIdentities","deviceSessions","jobs","staffNgMaintenance",
++  "staffImportRuns","syncLocks","submissions","submissionFiles","uploadSessions","notificationQueue","sheetSyncQueue"];
++const paths=["staffImportConfigs/"+project,"sheetImportConfigs/"+project,
++  "companies/"+project+"/sheetMappings/shift","companies/"+project+"/settings/drive"];
++const tabs=["マスターデータ","東北"];
++function need(value:unknown, reason:string):asserts value {
++  if(!value) throw Error("FIRST_IMPORT_"+reason);
++}
++const plain=(x:unknown)=>x!==null&&typeof x==="object"&&!Array.isArray(x);
++const emptyMap=(x:unknown)=>plain(x)&&Object.keys(x as object).length===0;
++const id=(x:unknown)=>typeof x==="string"&&/^[a-zA-Z0-9_-]{10,200}$/.test(x);
++const hex=(x:unknown)=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
++
++// 反映側で固定した初回の照合値と、既存の社長本人の同期操作を使う。
++// 追加の承認票・画面は不要。期限と対象を呼び出し側から指定させない。
++function target(deps:Data, session:Data) {
++  const env=process.env;
++  need(env.APP_ENVIRONMENT==="staging"&&env.EXPECTED_FIREBASE_PROJECT_ID===project&&
++    env.GCLOUD_PROJECT===project&&(!env.GCP_PROJECT||env.GCP_PROJECT===project)&&
++    JSON.parse(env.FIREBASE_CONFIG??"{}").projectId===project&&env.DEFAULT_COMPANY_ID===project&&
++    env.FUNCTION_TARGET===action&&!env.FIRESTORE_EMULATOR_HOST&&!env.FIREBASE_AUTH_EMULATOR_HOST&&
++    !env.FUNCTIONS_EMULATOR&&env.LKC_SHEET_WRITE_MODE==="paused"&&
++    env.LKC_SUBMISSION_TRANSFER_MODE==="paused"&&env.LKC_NOTIFICATION_DELIVERY_MODE==="paused","TARGET");
++  const {db,scope,journalRef}=deps;
++  need(db.projectId===project&&scope.projectId===project&&scope.companyId===project&&
++    session.uid===scope.ownerUid&&session.token.companyId===project&&
++    journalRef.firestore===db&&journalRef.path===env.LKC_NG_JOURNAL_DOCUMENT,"SCOPE");
++  assertExecutive(session.token,env.EXECUTIVE_APPROVER_EMAILS??"");
++  const grant:Data=JSON.parse(env.LKC_PRACTICE_FIRST_IMPORT??"null");
++  need(grant?.action===action&&grant.project===project&&grant.number===number&&
++    grant.owner===scope.ownerUid&&grant.company===project&&grant.count===5&&grant.runId===runId&&
++    grant.journalHash===hash(journalRef.path)&&hex(grant.configHash)&&hex(grant.rosterHash)&&
++    /^[a-f0-9]{40}$/.test(grant.release)&&grant.release===env.LKC_PRACTICE_RELEASE&&
++    /^[1-9][0-9]{1,19}$/.test(grant.workflow)&&grant.workflow===env.LKC_PRACTICE_RUN_ID,"GRANT");
++  return grant;
++}
++function checkTime(g:Data,now:number) {
++  need(Number.isSafeInteger(g.approvedAt)&&Number.isSafeInteger(g.expiresAt)&&g.approvedAt>0&&
++    g.approvedAt<=now&&now<g.expiresAt&&g.expiresAt-g.approvedAt<=55*60*1000,"WINDOW");
++}
++
++function connections(documents:Data[],config:StaffImportConfig,grant:Data) {
++  const [roster,shift,write,drive]=documents;
++  need(roster&&shift&&write&&drive&&roster.companyId===project&&shift.companyId===project&&
++    documents.every(x=>x.companyId===undefined||x.companyId===project),"CONFIG_COMPANY");
++  need(roster.enabled===true&&roster.scheduleEnabled===false&&roster.markMissingInactive===false&&
++    shift.enabled===true&&shift.scheduleEnabled===false&&shift.caseListEnabled===false&&
++    shift.caseListAssignmentsEnabled===false&&write.enabled===false,"SWITCHES");
++  need(id(roster.spreadsheetId)&&id(shift.spreadsheetId)&&id(drive.rootFolderId)&&
++    shift.spreadsheetId===write.spreadsheetId&&new Set([roster.spreadsheetId,shift.spreadsheetId,drive.rootFolderId]).size===3,"CONNECTIONS");
++  need(config.companyId===project&&config.spreadsheetId===roster.spreadsheetId&&
++    config.enabled&&!config.scheduleEnabled&&!config.markMissingInactive&&
++    config.activeSheets.length===2&&tabs.every(x=>config.activeSheets.includes(x))&&
++    config.excludedSheets.includes("抹消")&&config.columns.ngCompanies==="K"&&
++    config.columns.displayName==="B"&&config.columns.email==="S","SCHEMA");
++  const width=columnLetterToIndex(config.readRangeEndColumn)+1;
++  need(width>=19&&Object.values(config.columns).every(value=>!value||
++    (columnLetterToIndex(value)>=0&&columnLetterToIndex(value)<width)),"COLUMNS");
++  need(hash([paths,config,shift.spreadsheetId,write.spreadsheetId,drive.rootFolderId])===grant.configHash,"CONFIG_PIN");
++}
++
++async function observe(deps:Data,config:StaffImportConfig) {
++  const sheets=await deps.getSheets();
++  const descriptors=await listSpreadsheetSheets(sheets,config.spreadsheetId);
++  const targets=selectNamedSheets(descriptors,config.activeSheets,config.excludedSheets,undefined,config.maxSheetsPerRun);
++  need(targets.length===2&&tabs.every(name=>targets.filter(t=>t.title===name).length===1),"TABS");
++  const rows:ParsedStaffRow[]=[],summaries:StaffSheetSummary[]=[],snapshot:unknown[]=[];
++  for(const t of targets) {
++    need(t.hidden===false&&Number.isSafeInteger(t.rowCount)&&t.rowCount>1&&t.rowCount<=config.maxRowsPerSheet&&
++      Number.isSafeInteger(t.columnCount)&&t.columnCount>columnLetterToIndex(config.readRangeEndColumn),"RANGE");
++    const values=await readNamedSheet(sheets,config.spreadsheetId,t,config.readRangeEndColumn,config.maxRowsPerSheet);
++    const parsed=parseStaffSheet(config.spreadsheetId,t.title,values,config);
++    const s=parsed.summary;
++    need(s.headerRow===1&&s.dataStartRow===2&&values.length<=t.rowCount&&s.warnings.length===0&&s.invalidEmailCount===0&&
++      parsed.rows.length===(t.title===tabs[0]?4:1)&&
++      values.slice(1).filter(row=>row.some(value=>String(value??"").trim()!=="")).length===parsed.rows.length,"INCOMPLETE");
++    rows.push(...parsed.rows);
++    summaries.push(s);
++    snapshot.push([t.title,t.sheetId,values]);
++  }
++  need(rows.length===5&&rows.every(row=>row.companyId===project&&row.manualInactive===false&&
++    row.warnings.length===0&&row.emails.length===1&&row.invalidEmails.length===0&&row.sourceRef.spreadsheetId===config.spreadsheetId)&&
++    new Set(rows.map(row=>row.staffId)).size===5&&new Set(rows.map(row=>row.normalizedName)).size===5&&
++    new Set(rows.map(row=>emailHash(row.emails[0]!))).size===5,"FIVE_DISTINCT");
++  const {profiles,warnings}=mergeStaffRows(rows);
++  need(profiles.length===5&&warnings.length===0,"MERGE");
++  for(const p of profiles){
++    need(p.companyId===project&&p.active===true&&p.sourceRefs.length===1&&p.emails.length===1&&
++      p.primaryEmail===p.emails[0]&&p.conflictWarnings.length===0&&p.invalidEmails.length===0,"PROFILE");
++    staffNgRevision(p,project,p.staffId);
++  }
++  return {profiles,summaries,digest:hash([snapshot,profiles])};
++}
++
++export async function firstPracticeStaff(request:Data,session:Data,parse:(raw:unknown)=>StaffImportConfig) {
++  need(emptyMap(request.data),"NO_INPUT");
++  const deps=await createStaffNgDependencies(), {db,journalRef}=deps;
++  const grant=target(deps,session);
++  checkTime(grant,deps.now());
++  return deps.withOwner(request,session,async(owner:Data,recheck:()=>Promise<void>)=>{
++    need(owner.uid===grant.owner&&owner.companyId===project&&owner.role==="admin"&&owner.email_verified===true&&
++      owner.email===session.token.email.trim().toLowerCase()&&typeof recheck==="function","OWNER");
++    const check=()=>{
++      const now=deps.now();
++      checkTime(grant,now);
++      need(Number.isSafeInteger(owner.identityExpiresAt)&&now<owner.identityExpiresAt&&
++        hash(target(deps,session))===hash(grant),"OWNER_WINDOW");
++    };
++    async function guard(tx:FirebaseFirestore.Transaction) {
++      const journal=await tx.get(journalRef as FirebaseFirestore.DocumentReference);
++      const j=journal.data();
++      need(journal.exists&&j?.schema==="LKC_NG_JOURNAL_V1"&&emptyMap(j.records)&&emptyMap(j.locks),"JOURNAL");
++      assertJournalCapacity(j);
++      check();
++      const settings:Data[]=[];
++      const versions=[journal.updateTime];
++      for(const path of paths) {
++        const doc=await tx.get(db.doc(path) as FirebaseFirestore.DocumentReference);
++        const data=doc.data();
++        need(doc.exists&&data,"CONFIG");
++        settings.push(data);
++        versions.push(doc.updateTime);
++      }
++      const config=parse(settings[0]);
++      connections(settings,config,grant);
++      for(const collection of empty) {
++        const items=await tx.get(db.collection(collection).limit(1) as FirebaseFirestore.Query);
++        need(items.empty===true&&items.size===0,"NOT_EMPTY");
++      }
++      need(versions.every(t=>t&&Number.isSafeInteger(t.seconds)&&Number.isSafeInteger(t.nanoseconds)),"VERSION");
++      return {config,stamp:hash(versions.map(t=>[t!.seconds,t!.nanoseconds]))};
++    }
++    await assertProductionOperational(project);
++    const pre=await db.runTransaction(guard,{readOnly:true});
++    check();
++    const first=await observe(deps,pre.config);
++    need(first.digest===grant.rosterHash,"ROSTER");
++    await recheck();
++    check();
++    const {profiles,summaries,digest}=await observe(deps,pre.config);
++    need(digest===first.digest,"ROSTER_CHANGED");
++    const totals={sheets:2,sourceRows:5,profiles:5,multipleEmailProfiles:0,profilesWithoutEmail:0,
++      invalidEmails:0,emailConflicts:0,profileConflicts:0,activated:5,inactivated:0,emailIndexesWritten:5,
++      sessionsRevoked:0,firestoreWrites:12};
++    await db.runTransaction(async(tx:FirebaseFirestore.Transaction)=>{
++      const {stamp,config}=await guard(tx);
++      need(pre.stamp===stamp,"CHANGED");
++      await assertProductionOperational(project);
++      await recheck();
++      check();
++      const now=Timestamp.now();
++      const create=(path:string,value:Data)=>{assertCapacity(value);tx.create(db.doc(path),value);};
++      create("staffNgMaintenance/"+project,{schema:"LK_STAFF_NG_MAINTENANCE_V1",companyId:project,state:"OPEN",
++        generation:0,ngWriteSequence:0,activeImport:null,operationId:null,ownerUid:null,deadline:null,updatedAt:now});
++      for(const profile of profiles) {
++        const {staffId,conflictWarnings,...data}=profile;
++        create("staffProfiles/"+staffId,{...data,emailCount:1,emailConflicts:[],profileConflicts:conflictWarnings,
++          sourceMissing:false,createdAt:now,updatedAt:now,
++          sync:{runId,configVersion:config.configVersion,lastSeenAt:now,source:"google_sheets_readonly"}});
++        create("emailIndex/"+emailHash(profile.primaryEmail),{companyId:project,staffId,email:profile.primaryEmail,
++          active:true,source:"staff.import",updatedAt:now});
++      }
++      create("staffImportRuns/"+runId,{companyId:project,mode:"commit",status:"completed",sheets:summaries,
++        configVersion:config.configVersion,startedAt:now,completedAt:now,warnings:[],totals,scopeHash:hash(grant)});
++      check();
++    },{maxAttempts:1});
++    return {runId,mode:"commit",companyId:project,totals,sheets:summaries,warnings:[],samples:[]};
++  });
++}

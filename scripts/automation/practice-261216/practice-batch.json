@@ -267,7 +267,8 @@
     "functions/src/practice-write-scope.ts": null,
     "functions/src/group-1.ts": null,
     "functions/src/group-2.ts": null,
-    "functions/src/group-3.ts": null
+    "functions/src/group-3.ts": null,
+    "functions/src/practice-first-staff.ts": null
   },
   "outputs": {
     "config/automation/staging-safety.json": "2c0df11004567943c0e9f47c6e9f4cb3e31b0a2a4b96c9655beaa68084d4aab1",
@@ -307,7 +308,7 @@
     "functions/src/case-list-external-expense-completion.ts": "db93217e7eb477e3540092280633c88244c7208f6e313459c41da9e87e8a9369",
     "functions/src/case-list-external-mode.ts": "6d415de924e5fdfc3e44d00e6e6ee098625c453a6dbf0aa0e962828b38526efb",
     "functions/src/case-list-external-transfer.ts": "4c20269769c53915e8208d6e1fca759e8d80eaf4fb6a95fd9a7fad419ddcfacb",
-    "functions/src/case-list-firebase-owner.ts": "e958534ab7f03d3602de5b0e407a2cd84e0865ed6d1c0be74f113e53c09aa3a4",
+    "functions/src/case-list-firebase-owner.ts": "6088fac0ffd880257ce806ed18738cbf06fbb3198f9373cae15d375915416abe",
     "functions/src/case-list-gas-async-gate.cjs": "f0240e063d63d4990e13cd615c0e779490221c1667686b256405285b71dbbc88",
     "functions/src/case-list-gas-async-journal.cjs": "91768e07ae82ed9c94746c1359bdd97791b8c6d73222c5cc6ba30637242155ce",
     "functions/src/case-list-gas-crew-ports.ts": "b5d5e226db0fae40fa3914a5a2a204b5228371a2ec4d64fc6558e3d634656e19",
@@ -469,7 +470,7 @@
     "functions/src/shift-preview-core.ts": "5426dc53aa10fcbfa8086d2d86e1df99733ae27c1d6428de3d61cabfbb0cc5d2",
     "functions/src/staff-identity.ts": "b23d24d8a0d3db9137bdb2cf00050361b155f171c9bcc4351511f588eb834b79",
     "functions/src/staff-import-types.ts": "188e7085bf748bd9e8fc2b406a3a9b81c4e5888a2a3a6d700d81401c20250044",
-    "functions/src/staff-import.ts": "07b6ef6226a703442ff84d3e9330fe78b06e1796916bf5650355e01cfbb22395",
+    "functions/src/staff-import.ts": "43450c484fc4a91f287f59b9ab2f65c2434d7862028cb93c10340305c4b492a7",
     "functions/src/staff-ng-maintenance.ts": "7ad4752bd58b06cef49d43ef9822d6df50bccd49dafd9fc243a093f05908ba1b",
     "functions/src/staff-ng-management.ts": "1a5c0e5f50dd4aeb810900d9ecb70fa9b9e696a0e6711cbb8650d305a10e78f6",
     "functions/src/staff-ng-runtime-binding.ts": "f685188d6e15c612b2225fbb7e460681b656096257fa2c299d0c47b11d809335",
@@ -497,12 +498,13 @@
     "functions/src/utils.ts": "c67183bf9d7d274e24a2261a6686824f3a57de7b0efa540d7d67d504190bd9f2",
     "functions/src/webhook-core.ts": "f21535df4120cf08c647c93984dd3071cd6cc6b6fe34581d615a3569b7b4d448",
     "functions/tsconfig.json": "0b79e3224dfd3c35a5947a14c60e7deba14214d46b1a9f9f2f8ce2de79c813d7",
-    "scripts/automation/check-function-auth-guards.mjs": "6fc267aa04de9218eb3a29143c4998263de5916e3b498fbf5b9c97a1c0dbc597",
+    "scripts/automation/check-function-auth-guards.mjs": "0611789e87162d32b12a96992ce6167c5e955084cffb5cf8deacba6385add1b1",
     "storage.rules": "7ba5e858b6efcae7f0b2b06e6c9614d7dcd49b816d04224c599aeae48aac9ca2",
     "functions/src/practice-write-scope.ts": "83effe96744c31ed4a703890f6f9faec3cbd02b92c45e251f59d9f425530b326",
     "functions/src/group-1.ts": "8c26c06eeb8c1d79ba36c4c7b3a2479319f68990b1c16e7d850b293b9803890d",
     "functions/src/group-2.ts": "82afc319dbe4565b1161c97993ac90983418fff30a23b0f551cc14c06462a204",
-    "functions/src/group-3.ts": "ef3b81eeeeb5e73b96257ad9ae106d02d3f24cb1babded5231e45f26d557407c"
+    "functions/src/group-3.ts": "ef3b81eeeeb5e73b96257ad9ae106d02d3f24cb1babded5231e45f26d557407c",
+    "functions/src/practice-first-staff.ts": "3e8ba6d22f88529b4737da2ae489b63f714f0459c7570b805230116bab2e6c4a"
   },
-  "patch": "96688d3dbd9f0e6df4c27c0806a50381802f57b47409ff89139d6acd11562f52"
+  "patch": "471b168e7f7f5ca346d0e12ea143780578450bea1c200d7a254bc44d73c7128e"
 }

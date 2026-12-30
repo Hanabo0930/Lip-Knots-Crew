@@ -43,9 +43,9 @@ export function gate(e,proof,t){
     assert(run.run_number===11+g&&proof.commit.sha===head);
     // 確認済みの修正版に手順の変更を1回だけ重ね、正式版への取り込みで内容が変わらないことを確認。
     const source=proof.source;
-    assert(proof.commit.parents.length===2&&proof.commit.parents[0].sha==='f362efd881f4bff25e2cb284949abb8ef2499cce');
+    assert(proof.commit.parents.length===2&&proof.commit.parents[0].sha==='1a863997cdb8a9f924a4f2d3fb31499387433e2f');
     assert(/^[a-f0-9]{40}$/.test(r.sourceHead)&&r.sourceHead===proof.commit.parents[1].sha&&source.sha===r.sourceHead);
-    assert(source.parents.length===1&&source.parents[0].sha==='f362efd881f4bff25e2cb284949abb8ef2499cce');
+    assert(source.parents.length===1&&source.parents[0].sha==='1a863997cdb8a9f924a4f2d3fb31499387433e2f');
     assert(/^[a-f0-9]{40}$/.test(r.sourceTree)&&proof.commit.tree.sha===r.sourceTree&&source.tree.sha===r.sourceTree);
     assert(r.cumulativeFromSetup===true&&r.fullBuildPrice===true);
     assert(r.microJPY.freeSeconds===0);
@@ -124,12 +124,28 @@ function initialSettings(e,proof,g,deadline,at){
     LKC_PRACTICE_RELEASE:b.release,LKC_PRACTICE_RUN_ID:b.workflow,LKC_PRACTICE_FIRST_IMPORT:JSON.stringify(grant)};
 }
 
-function verifyInitialSettings(name,actual,expected){
+// 管理者の既存の指名と初回の本人確認が両方一致するときに限る。
+// 初回の許可・管理者番号・記録先は名簿の処理だけに残す。
+const executiveTargets=new Set(['syncShiftSheetsReadOnly','updateJobPublication',
+  'listJobApplications','confirmJobApplicant','processSafeSheetWrite']);
+function checkedExecutive(boot,list,g,settings,sha){
+  const env=boot.serviceConfig.environmentVariables;
+  const mail=env?.ADMIN_EMAILS;
+  assert(env?.DEFAULT_COMPANY_ID===project&&env.EXPECTED_FIREBASE_PROJECT_ID===project&&
+    env.APP_ENVIRONMENT==='staging'&&typeof mail==='string'&&mail.length<=254&&
+    /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(mail)&&mail.trim()===mail);
+  const first=g===1?settings:list.find(f=>f.name===base+firstName)?.serviceConfig.environmentVariables;
+  assert(first?.EXECUTIVE_APPROVER_EMAILS===mail&&first.LKC_PRACTICE_RELEASE===sha);
+  return mail;
+}
+function verifyInitialSettings(name,actual,expected,mail){
   const vars=actual.serviceConfig.environmentVariables;
   const secretKeys=(actual.serviceConfig.secretEnvironmentVariables??[]).map(v=>v.key);
   for(const k of privateKeys){
     assert(!secretKeys.includes(k));
     if(name===firstName)assert(expected&&Object.hasOwn(vars,k)&&vars[k]===expected[k]);
+    else if(k==='EXECUTIVE_APPROVER_EMAILS'&&executiveTargets.has(name))
+      assert(Object.hasOwn(vars,k)&&vars[k]===mail);
     else assert(!Object.hasOwn(vars,k));
   }
 }
@@ -202,10 +218,11 @@ export async function createGroup(e,io,zip){
   const boot=list.find(f=>f.name===base+'bootstrapSession');
   assert(boot?.state==='ACTIVE'&&boot.serviceConfig.revision===e.FINISH_REVISION);
   assert.deepEqual(list.map(f=>f.name).sort(),[boot.name,...previous.map(n=>base+n)].sort());
+  const mail=checkedExecutive(boot,list,g,settings,e.GITHUB_SHA);
   for(const n of previous){
     const item=list.find(f=>f.name===base+n);
     active(item,n,e.GITHUB_SHA);
-    if(n!==firstName)verifyInitialSettings(n,item,null);
+    if(n!==firstName)verifyInitialSettings(n,item,null,mail);
   }
   const room=()=>assert(io.time()+5*minute<=deadline,'WINDOW');
   room();
@@ -225,6 +242,7 @@ export async function createGroup(e,io,zip){
       assert(g===1&&settings);
       Object.assign(body.serviceConfig.environmentVariables,settings);
     }
+    if(executiveTargets.has(name))body.serviceConfig.environmentVariables.EXECUTIVE_APPROVER_EMAILS=mail;
     if(name==='requestStaffLoginLink')body.serviceConfig.environmentVariables.LKC_LOGIN_UNTIL=String(deadline);
     let op=await io.api(parent+'/functions?functionId='+name,body);
     const prefix=parent+'/operations/';
@@ -239,7 +257,7 @@ export async function createGroup(e,io,zip){
     assert(!op.error&&op.response?.name===body.name);
     const result=await io.api(body.name);
     active(result,name,e.GITHUB_SHA);
-    verifyInitialSettings(name,result,settings);
+    verifyInitialSettings(name,result,settings,mail);
     if(name==='requestStaffLoginLink'){
       assert.equal(result.serviceConfig.environmentVariables.LKC_LOGIN_UNTIL,String(deadline));
       assert.deepEqual(result.serviceConfig.secretEnvironmentVariables,body.serviceConfig.secretEnvironmentVariables);

@@ -8,7 +8,11 @@ const repo='Hanabo0930/Lip-Knots-Crew',sha='a'.repeat(40);
 const parent='projects/'+p+'/locations/'+region,base=parent+'/functions/';
 const bucket='gcf-v2-uploads-'+number+'-'+region+'.cloudfunctions.appspot.com';
 const t=10000000;
-const existing=[{name:base+'bootstrapSession',state:'ACTIVE',serviceConfig:{revision:'bootstrapsession-00002-hef'}}];
+const manager='operator@example.invalid';
+const existing=[{name:base+'bootstrapSession',state:'ACTIVE',serviceConfig:{revision:'bootstrapsession-00002-hef',
+  environmentVariables:{ADMIN_EMAILS:manager,DEFAULT_COMPANY_ID:p,EXPECTED_FIREBASE_PROJECT_ID:p,APP_ENVIRONMENT:'staging'}}}];
+const expectedRecipients=['syncShiftSheetsReadOnly','updateJobPublication','listJobApplications','confirmJobApplicant','processSafeSheetWrite'];
+let scopeRejections=0;
 const approved={state:'approved',user:{login:'Hanabo0930'},environments:[{id:30980224001,name:'lkc-practice-261216'}]};
 for(const n of [1,2,3]){
  const e={GITHUB_RUN_ID:'101',GITHUB_ACTIONS:'true',GITHUB_REPOSITORY:repo,GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',
@@ -34,8 +38,8 @@ for(const n of [1,2,3]){
  for(const change of [{approval:[]},{approval:[{...approved,state:'rejected'}]},{head:'b'.repeat(40)},
      {run:{...proof.run,run_attempt:2}},{ci:{...proof.ci,conclusion:'failure'}}])assert.throws(()=>check({},change));
  // 先に処理した組の見込み額を繰り越し、合計の境界と許可の再利用を検査。
- const source={sha:'c'.repeat(40),tree:{sha:'e'.repeat(40)},parents:[{sha:'f362efd881f4bff25e2cb284949abb8ef2499cce'}]};
- const commit={sha,parents:[{sha:'f362efd881f4bff25e2cb284949abb8ef2499cce'},{sha:source.sha}],tree:source.tree};
+ const source={sha:'c'.repeat(40),tree:{sha:'e'.repeat(40)},parents:[{sha:'1a863997cdb8a9f924a4f2d3fb31499387433e2f'}]};
+ const commit={sha,parents:[{sha:'1a863997cdb8a9f924a4f2d3fb31499387433e2f'},{sha:source.sha}],tree:source.tree};
  const run={...proof.run,run_number:11+n};
  const remaining=groups.slice(n-1).flat().length;
  const costs={spent:(23-remaining)*1188000,unreported:2992000,recovery:5500000,
@@ -85,6 +89,14 @@ for(const n of [1,2,3]){
  async function simulate(fault){
    const writes=[],done=[],rows=structuredClone(existing);
    if(fault==='exists')rows.push({name:base+planned[0]});
+   const root=rows[0].serviceConfig.environmentVariables;
+   if(fault==='operator')root.ADMIN_EMAILS='different@example.invalid';
+   if(fault==='multiple')root.ADMIN_EMAILS+=',other@example.invalid';
+   if(fault==='company')root.DEFAULT_COMPANY_ID='another';
+   if(fault==='foreignOffice')rows.find(f=>f.name===base+'syncStaffDirectoryReadOnly')
+      .serviceConfig.environmentVariables.EXECUTIVE_APPROVER_EMAILS='different@example.invalid';
+   if(fault==='previous')rows.find(f=>f.name===base+'syncShiftSheetsReadOnly')
+      .serviceConfig.environmentVariables.EXECUTIVE_APPROVER_EMAILS='different@example.invalid';
    let clock=t,op,uploads=0;
    const io={time:()=>clock,proof:()=>firstRelease,note:()=>{},wait:async()=>{},
      async put(){uploads++;if(fault==='expired')clock=receipt.expires},
@@ -118,6 +130,9 @@ for(const n of [1,2,3]){
              journalHash:createHash('sha256').update(JSON.stringify(setup.journal)).digest('hex'),
              rosterHash:setup.rosterHash,configHash:setup.configHash,release:sha,workflow:e.GITHUB_RUN_ID,
              approvedAt:t,expiresAt:proof.reviewEnd+55*60000});
+         }else if(expectedRecipients.includes(name)){
+           assert.equal(env.EXECUTIVE_APPROVER_EMAILS,manager);
+           assert(keys.every(k=>k==='EXECUTIVE_APPROVER_EMAILS'||!Object.hasOwn(env,k)));
          }else assert(keys.every(k=>!Object.hasOwn(env,k)));
          writes.push(name);
          if(fault==='lost')throw Error('UNKNOWN');
@@ -132,12 +147,23 @@ for(const n of [1,2,3]){
        if(fault==='leak')viewed.serviceConfig.environmentVariables.LKC_GAS_SYNC_OWNER_UID='bad';
        if(fault==='changed'&&viewed.name===base+'syncStaffDirectoryReadOnly')
          viewed.serviceConfig.environmentVariables.LKC_PRACTICE_FIRST_IMPORT='{}';
+       const viewedName=viewed.name.slice(base.length);
+       const varMap=viewed.serviceConfig.environmentVariables;
+       if(fault==='unexpected'&&!expectedRecipients.includes(viewedName)&&viewedName!=='syncStaffDirectoryReadOnly')
+         varMap.EXECUTIVE_APPROVER_EMAILS=manager;
+       if(fault==='recipient'&&expectedRecipients.includes(viewedName))delete varMap.EXECUTIVE_APPROVER_EMAILS;
+       if(fault==='extra'&&expectedRecipients.includes(viewedName))varMap.LKC_GAS_SYNC_OWNER_UID='bad';
        return viewed;
      }};
    if(fault){
      await assert.rejects(createGroup(e,io,Buffer.from('test')));
-     assert.equal(writes.length,fault==='changed'?2:['lost','failed','state','leak'].includes(fault)?1:0);
-     assert.equal(uploads,['foreign','exists'].includes(fault)?0:1);
+     const upfront=['operator','multiple','company','foreignOffice','previous'].includes(fault);
+     let count=fault==='changed'?2:['lost','failed','state','leak'].includes(fault)?1:0;
+     if(fault==='unexpected')count=planned.findIndex(f=>!expectedRecipients.includes(f)&&f!=='syncStaffDirectoryReadOnly')+1;
+     if(['recipient','extra'].includes(fault))count=planned.findIndex(f=>expectedRecipients.includes(f))+1;
+     assert.equal(writes.length,count);
+     assert.equal(uploads,upfront||['foreign','exists'].includes(fault)?0:1);
+     if(upfront||['unexpected','recipient','extra'].includes(fault))scopeRejections++;
    }else{
      await createGroup(e,io,Buffer.from('test'));
      assert.deepEqual(writes,planned);
@@ -148,7 +174,14 @@ for(const n of [1,2,3]){
  for(const f of ['exists','foreign','expired','lost','failed','state'])await simulate(f);
  await simulate('leak');
  if(n===1)await simulate('changed');
+ for(const f of ['operator','multiple','company','unexpected'])await simulate(f);
+ if(n!==1)for(const f of ['foreignOffice','previous'])await simulate(f);
+ if(n!==3)for(const f of ['recipient','extra'])await simulate(f);
  await simulate();
 }
 assert.equal(new Set(existing.map(x=>x.name)).size,24);
+assert.equal(scopeRejections,20);
+assert.deepEqual(existing.slice(1).filter(f=>Object.hasOwn(f.serviceConfig.environmentVariables,'EXECUTIVE_APPROVER_EMAILS'))
+  .map(f=>f.name.slice(base.length)),['syncStaffDirectoryReadOnly',...expectedRecipients]);
+console.log('PRACTICE_EXECUTIVE_SCOPE_OK rejected=20 restricted=6 other=17');
 console.log('PRACTICE_SIMULATION_OK groups=3 functions=23 revision_checks=15 first_setup_rejections=20');
